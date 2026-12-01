@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.env
+data/raw/_*_js.txt
+data/processed/boards/
+data/processed/ledger*.parquet
