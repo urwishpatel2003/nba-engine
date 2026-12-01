@@ -1,0 +1,6 @@
+# Bake a seed copy of the committed data (data/raw/*.parquet) into the image. A Railway
+# Volume mounted at /app/data shadows the image's data/ and starts EMPTY on first boot;
+# app/seed.py copies data_seed/ into it so the app has history immediately.
+[phases.build]
+dependsOn = ["install"]
+cmds = ["cp -r data data_seed"]

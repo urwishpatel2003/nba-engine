@@ -1,0 +1,83 @@
+# CLAUDE.md
+
+Operational guide for this repo. Read this first. Sister projects: `nfl-engine` (same
+squad / units / styles / market design, Flask on Railway) and `mlb-signal`.
+
+## What this is
+
+A daily NBA spread and total engine, served as a Flask web app on Railway. It pulls ESPN
+(schedule, box scores, injuries, archived lines) and The Odds API (live lines), rebuilds a
+point-in-time model of every team and player, projects each game, and compares the
+projection to the market with an honest walk-forward backtest and a live ledger.
+
+## Pipeline
+
+```
+nba/espn.py ─▶ data/raw/{games,players,lines}.parquet ─▶ nba/state.py (point-in-time walk)
+   ─▶ data/processed/features.parquet ─▶ nba/model.py (ridge, refit) ─▶ nba/slate.py (board)
+   ─▶ app/server.py (pages + API)        nba/backtest.py (walk-forward)   nba/ledger.py (live record)
+```
+
+`nba/pipeline.py` runs it: **full** (ESPN history update, rebuild, refit, backtest, boards)
+once a day, **light** (injuries + Odds API + boards) every `ODDS_REFRESH_MIN`.
+
+```bash
+pip install -r requirements.txt
+python -m nba.pipeline                # full refresh (needs ESPN reachable)
+python -m nba.pipeline --no-fetch     # rebuild from stored parquet only
+python -m nba.pipeline --light        # odds + injuries + today's/tomorrow's boards
+python -m nba.backtest                # walk-forward report -> data/processed/backtest.json
+python tests/test_spread_convention.py
+NBA_NO_SCHEDULER=1 python -m app.server   # http://localhost:5000
+```
+
+## The model (three layers, like the NFL engine)
+
+1. **Squad talent** (`League.squad`): per-player minutes-weighted EWMA of
+   `36 * (GameScore + 0.2*plus_minus) / minutes`, shrunk to a replacement prior; expected
+   minutes EWMA. Team talent = available players only, minutes rescaled to 240. Backtest
+   availability = who actually played; live = rotation x P(plays) from ESPN injuries.
+2. **Position vs position**: G / W / B buckets (ESPN position refined by the player's own
+   rebound/assist/3PA profile, point-in-time). Per team: points per 100 scored by each unit
+   and allowed to the opponent's same unit; plus unit talent of the available players.
+3. **Playing style**: four factors + 3PA rate + pace, offense vs the factors the opponent's
+   defense allows, mapped to points per possession (`STYLE_PPP`, fit on 2023-24 only).
+
+Plus opponent-adjusted ratings, rest, back-to-backs, home court. A ridge fit turns the layers
+(each already in points) into margin and total; `Engine.components` shows where the margin
+comes from. Constants carry inline reasons; keep the reason next to the number when tuning.
+
+## Spread convention (do not get this wrong)
+
+`spread_home` = the HOME team's own line, **negative = home favored** (ESPN and Odds API
+agree). Home covers iff `margin + spread_home > 0`. Market home margin = `-spread_home`.
+`edge = pred_margin - (-spread_home)`, positive = model likes home more than the market.
+`tests/test_spread_convention.py` checks this on parsers, history, and grading.
+
+## Honest results
+
+See `data/processed/backtest.json` / the Backtest page. The standalone model is a real
+predictor but has not beaten the closing line (ATS ~49%, break-even 52.4%; best MAE blend
+puts ~0 weight on the model). Treat leans as research. Don't tune on the graded seasons and
+then quote those seasons — any new feature must improve the walk-forward numbers.
+
+## Gotchas
+
+- **No leakage**: `state.build` snapshots all of a day's games before updating with any of
+  them. Anything new in the snapshot must only read state, never the game row's result.
+- **Data bootstrap**: the dev sandbox couldn't reach ESPN, so history was collected through a
+  browser and converted with `scripts/import_browser_dump.py`. Railway fetches ESPN directly.
+- **ESPN projection providers** (accuscore, betegy, numberfire) appear next to sportsbooks in
+  odds lists; `MODEL_PROVIDERS` excludes them from the market median.
+- **All-Star / exhibition games** are dropped (`nba.teams.is_nba`).
+- **Odds API credits**: each light refresh = 1 call x 3 markets = 3 credits.
+
+## Hosting (Railway)
+
+Nixpacks, `Procfile` / `railway.json`. Mount a **Volume at `/app/data`**; `app/seed.py`
+copies the build-time `data_seed/` (committed parquet) into it on first boot. On a fresh
+volume the scheduler runs a full refresh ~20 s after boot (builds state, ~1-2 min).
+
+Env vars: `ODDS_API_KEY`, `REFRESH_TOKEN` (guards `POST /api/refresh`), optional
+`REFRESH_HOUR` (ET, default 9), `ODDS_REFRESH_MIN` (default 120, 0 = off), `REFRESH_DAILY`
+(default 1), `DATA_DIR` (default `<repo>/data`).

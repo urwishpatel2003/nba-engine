@@ -1,6 +1,9 @@
 __pycache__/
 *.pyc
 .env
-data/raw/_*_js.txt
+data/raw/_*
 data/processed/boards/
 data/processed/ledger*.parquet
+data/processed/*
+!data/processed/backtest.json
+!data/processed/model.json

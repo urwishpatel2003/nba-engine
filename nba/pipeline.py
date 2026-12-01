@@ -1,0 +1,158 @@
+"""
+nba/pipeline.py  —  the daily job (and the light odds refresh)
+==============================================================
+full refresh  (once a day, morning ET; ~1-2 min):
+  1. ESPN: fetch every final since the last stored game        nba/espn.update_history
+  2. rebuild point-in-time state over all history              nba/state.build
+  3. refit the engine on every game since TRAIN_START          nba/model.Engine
+  4. walk-forward backtest (so the page's hit rates are fresh)  nba/backtest
+  5. board for today + tomorrow                                 (see light refresh)
+
+light refresh  (every ODDS_REFRESH_MIN during the day; seconds):
+  injuries (ESPN) + odds (Odds API, 3 credits) + scoreboard -> boards -> ledger
+
+State and model are pickled to data/processed/ so the web server can boot and serve the
+board without rebuilding anything.
+
+Usage:
+  python -m nba.pipeline                 # full refresh
+  python -m nba.pipeline --light         # odds/injuries/boards only
+  python -m nba.pipeline --date 2026-12-02 --light
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import pickle
+import threading
+import time
+import traceback
+from datetime import timedelta
+
+import pandas as pd
+
+from nba import espn, odds as odds_mod, ledger
+from nba.config import PROC, TZ
+from nba.slate import build_board, save_board
+
+STATUS = {"running": False, "last_full": None, "last_light": None, "last_error": None, "log": []}
+_LOCK = threading.Lock()
+_CACHE = {}
+
+
+def log(msg):
+    line = f"{pd.Timestamp.now(tz=TZ).strftime('%m-%d %H:%M:%S')}  {msg}"
+    print(line, flush=True)
+    STATUS["log"] = (STATUS["log"] + [line])[-60:]
+
+
+def today_et():
+    return pd.Timestamp.now(tz=TZ).normalize().tz_localize(None)
+
+
+def load_artifacts(force=False):
+    if force or "L" not in _CACHE:
+        with open(PROC / "state.pkl", "rb") as f:
+            _CACHE["L"] = pickle.load(f)
+        with open(PROC / "engine.pkl", "rb") as f:
+            _CACHE["eng"] = pickle.load(f)
+        bt = PROC / "backtest.json"
+        _CACHE["bt"] = json.loads(bt.read_text()) if bt.exists() else None
+    return _CACHE["L"], _CACHE["eng"], _CACHE["bt"]
+
+
+def full_refresh(fetch=True):
+    from nba.state import build
+    from nba.model import Engine
+    from nba.backtest import run as run_backtest, TRAIN_START
+    if fetch:
+        try:
+            espn.update_history(log=log)
+        except Exception as e:
+            log(f"history update failed (continuing on stored data): {e}")
+    t = time.time()
+    F, L = build(return_state=True)
+    F.to_parquet(PROC / "features.parquet", index=False)
+    with open(PROC / "state.pkl", "wb") as f:
+        pickle.dump(L, f)
+    log(f"state rebuilt: {len(F)} games in {time.time() - t:.0f}s")
+    eng = Engine().fit(F[F.date >= TRAIN_START])
+    eng.save()
+    with open(PROC / "engine.pkl", "wb") as f:
+        pickle.dump(eng, f)
+    _, rep = run_backtest(F)
+    log(f"backtest: {rep['n_games']} games, ATS {rep['ats'][0]['hit']:.3f}, margin MAE {rep['margin']['model_mae']} vs mkt {rep['margin']['market_mae']}")
+    load_artifacts(force=True)
+    STATUS["last_full"] = pd.Timestamp.now(tz=TZ).isoformat()
+
+
+def light_refresh(days=None, fetch_odds=True):
+    L, eng, bt = load_artifacts()
+    days = days or [today_et(), today_et() + timedelta(days=1)]
+    try:
+        inj = espn.injuries()
+        inj.to_csv(PROC / "injuries.csv", index=False)
+    except Exception as e:
+        log(f"injuries failed: {e}")
+        inj = pd.read_csv(PROC / "injuries.csv", dtype=str) if (PROC / "injuries.csv").exists() else pd.DataFrame(
+            columns=["team", "player_id", "name", "status", "date", "detail"])
+    inj = inj.fillna("")
+    od = odds_mod.cached()
+    if fetch_odds:
+        try:
+            od = odds_mod.fetch()
+            if od.get("error"):
+                log(f"odds: {od['error']}")
+                od = odds_mod.cached()
+            else:
+                log(f"odds: {len(od['games'])} games, {od.get('remaining')} credits left")
+        except Exception as e:
+            log(f"odds failed (using cache): {e}")
+            od = odds_mod.cached()
+    for d in days:
+        try:
+            sched = espn.scoreboard(d)
+        except Exception as e:
+            log(f"scoreboard {d.date()} failed: {e}")
+            continue
+        ledger.freeze_started({g["game_id"]: g["status"] for g in sched})
+        b = build_board(d, L, eng, sched, inj, od, bt)
+        save_board(b)
+        n = ledger.record(b)
+        log(f"board {b['date']}: {len(b['games'])} games ({n} ledger rows open)")
+    STATUS["last_light"] = pd.Timestamp.now(tz=TZ).isoformat()
+
+
+def run(kind="full", **kw):
+    """Thread-safe entry for the server and the scheduler."""
+    if not _LOCK.acquire(blocking=False):
+        return False
+    STATUS["running"] = kind
+    try:
+        if kind == "full":
+            full_refresh(**kw)
+        light_refresh()
+        STATUS["last_error"] = None
+    except Exception as e:
+        STATUS["last_error"] = f"{e}"
+        log("ERROR " + traceback.format_exc()[-800:])
+    finally:
+        STATUS["running"] = False
+        _LOCK.release()
+    return True
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--light", action="store_true")
+    ap.add_argument("--no-fetch", action="store_true", help="skip the ESPN history update")
+    ap.add_argument("--date")
+    a = ap.parse_args()
+    if a.light:
+        light_refresh(days=[pd.Timestamp(a.date)] if a.date else None)
+    else:
+        full_refresh(fetch=not a.no_fetch)
+        try:
+            light_refresh(days=[pd.Timestamp(a.date)] if a.date else None)
+        except Exception as e:
+            log(f"light refresh failed: {e}")

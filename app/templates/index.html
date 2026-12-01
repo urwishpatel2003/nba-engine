@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NBA Engine</title>
+<style>
+:root{--bg:#0e1116;--panel:#161b22;--line:#2a313c;--text:#e6edf3;--muted:#8b949e;--acc:#f0883e;--good:#3fb950;--bad:#f85149;--blue:#58a6ff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 -apple-system,Segoe UI,Roboto,sans-serif}
+header{display:flex;gap:18px;align-items:center;padding:12px 18px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:5;flex-wrap:wrap}
+header b{font-size:16px;color:var(--acc)}nav a{color:var(--muted);text-decoration:none;margin-right:14px}nav a.on{color:var(--text);border-bottom:2px solid var(--acc)}
+main{max-width:1200px;margin:0 auto;padding:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px;margin-bottom:12px}
+table{width:100%;border-collapse:collapse}th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th{color:var(--muted);font-weight:500;font-size:12px}td:first-child,th:first-child{text-align:left}
+.muted{color:var(--muted)}.good{color:var(--good)}.bad{color:var(--bad)}.acc{color:var(--acc)}
+.pill{display:inline-block;padding:1px 7px;border-radius:10px;font-size:12px;border:1px solid var(--line)}
+.flag{background:#3b2a12;border-color:var(--acc);color:var(--acc)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px}
+.bar{height:8px;background:var(--line);border-radius:4px;position:relative}.bar i{position:absolute;top:0;bottom:0;border-radius:4px}
+a.g{color:var(--text);text-decoration:none}a.g:hover{color:var(--blue)}
+input,button,select{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:5px 9px}
+button{cursor:pointer}h2{font-size:16px;margin:4px 0 10px}h3{font-size:14px;margin:10px 0 6px;color:var(--muted)}
+.scroll{overflow-x:auto}.note{font-size:12px;color:var(--muted)}
+</style>
+</head>
+<body>
+<header><b>NBA Engine</b>
+<nav id="nav"><a href="#/slate">Slate</a><a href="#/teams">Teams</a><a href="#/backtest">Backtest</a><a href="#/record">Record</a><a href="#/refresh">Refresh</a></nav>
+<span id="hdr" class="muted"></span></header>
+<main id="app">Loading…</main>
+<script>
+const $=s=>document.querySelector(s), app=$('#app');
+const f1=x=>x==null?'—':(+x).toFixed(1), sg=x=>x==null?'—':(x>0?'+':'')+(+x).toFixed(1), pct=x=>x==null?'—':(100*x).toFixed(1)+'%';
+const tip=t=>t?new Date(t).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}):'';
+const J=u=>fetch(u).then(r=>r.json());
+let BOARD=null;
+function todayET(){return new Date().toLocaleDateString('en-CA',{timeZone:'America/New_York'})}
+async function route(){
+  const h=location.hash||'#/slate'; document.querySelectorAll('#nav a').forEach(a=>a.classList.toggle('on',h.startsWith(a.getAttribute('href'))));
+  const [_,page,arg]=h.split('/');
+  try{ if(page==='game') return game(arg); if(page==='teams') return teams(); if(page==='backtest') return backtest();
+       if(page==='record') return record(); if(page==='refresh') return refresh(); return slate(arg); }
+  catch(e){app.innerHTML='<div class="card bad">'+e+'</div>'}
+}
+window.onhashchange=route;
+
+async function slate(day){
+  day=day||todayET();
+  app.innerHTML='Loading board…';
+  const b=BOARD=await J('/api/slate?date='+day);
+  $('#hdr').textContent=b.odds_fetched_at?('odds '+new Date(b.odds_fetched_at*1000).toLocaleTimeString()+(b.odds_remaining?' · '+b.odds_remaining+' credits left':'')):'no odds yet';
+  let h=`<div class="card" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><h2 style="margin:0">Slate</h2>
+   <input type="date" value="${day}" onchange="location.hash='#/slate/'+this.value">
+   <span class="note">Spread = home team's line (− = home favored). Edge = model margin − market margin. Flags at |edge| ≥ ${b.min_edge_spread} (spread) / ${b.min_edge_total} (total).</span></div>`;
+  if(!b.games||!b.games.length){app.innerHTML=h+`<div class="card muted">${b.error||'No games on this date.'}</div>`;return}
+  h+=`<div class="card scroll"><table><tr><th>Game</th><th>Tip</th><th>Model</th><th>Fair line</th><th>Market</th><th>Edge</th><th>Lean</th><th>Model total</th><th>Market</th><th>Edge</th><th>Lean</th><th>Edge history*</th></tr>`;
+  for(const g of b.games){
+    const final=g.status==='STATUS_FINAL';
+    h+=`<tr><td><a class="g" href="#/game/${g.game_id}">${g.away} @ ${g.home}</a>${final?` <span class="muted">${g.away_pts}-${g.home_pts} F</span>`:''}</td>
+     <td class="muted">${tip(g.tip_utc)}</td>
+     <td>${f1(g.pred_away)}-${f1(g.pred_home)}</td><td>${g.home} ${sg(g.fair_spread_home)}</td>
+     <td>${g.spread_home==null?'—':g.home+' '+sg(g.spread_home)}</td>
+     <td class="${Math.abs(g.edge||0)>=b.min_edge_spread?'acc':''}">${sg(g.edge)}</td>
+     <td>${g.pick_side?`<span class="pill ${g.pick_flag?'flag':''}">${g.pick_side} ${sg(g.pick_line)}</span>`:'—'}</td>
+     <td>${f1(g.pred_total)}</td><td>${f1(g.total_line)}</td><td class="${Math.abs(g.t_edge||0)>=b.min_edge_total?'acc':''}">${sg(g.t_edge)}</td>
+     <td>${g.pick_total?`<span class="pill ${g.total_flag?'flag':''}">${g.pick_total}</span>`:'—'}</td>
+     <td class="muted">${g.edge_hist?`ATS ${pct(g.edge_hist.hit)} (n=${g.edge_hist.n})`:''}</td></tr>`;
+  }
+  h+=`</table><p class="note">* Out-of-sample hit rate of spread edges at least this big in the walk-forward backtest (2024-25 →). Break-even at −110 is 52.4%. The market has been the better predictor so far; treat leans as research, not bets.</p></div>`;
+  app.innerHTML=h;
+}
+
+function compBars(c){
+  const names={talent:'Squad talent',injury:'Injuries vs norm',pos_G:'Guards matchup',pos_W:'Wings matchup',pos_B:'Bigs matchup',units:'Unit scoring matchup',style:'Style (four factors)',ratings:'Adj. ratings',rest:'Rest',b2b_h:'Home B2B',b2b_a:'Away B2B',hfa:'Home court'};
+  const mx=Math.max(1,...Object.values(c).map(Math.abs));
+  return '<table>'+Object.entries(c).sort((a,b)=>Math.abs(b[1])-Math.abs(a[1])).map(([k,v])=>`<tr><td>${names[k]||k}</td><td style="width:55%"><div class="bar"><i style="left:${v<0?50-50*Math.abs(v)/mx:50}%;width:${50*Math.abs(v)/mx}%;background:${v<0?'var(--bad)':'var(--good)'}"></i></div></td><td>${sg(v)}</td></tr>`).join('')+'</table><p class="note">Points toward the HOME team. Pieces sum to the projected margin.</p>';
+}
+async function game(id){
+  if(!BOARD||!BOARD.games.find(g=>g.game_id===id)) BOARD=await J('/api/slate');
+  const g=BOARD.games.find(x=>x.game_id===id); if(!g){app.innerHTML='<div class="card">Game not on the loaded board.</div>';return}
+  const R={G:'Guards',W:'Wings',B:'Bigs'};
+  let h=`<div class="card"><h2>${g.away_name} @ ${g.home_name}</h2>
+   <div class="grid"><div><div style="font-size:22px">${g.away} ${f1(g.pred_away)} — ${f1(g.pred_home)} ${g.home}</div>
+   <div class="muted">Fair line ${g.home} ${sg(g.fair_spread_home)} · total ${f1(g.pred_total)} · pace ${f1(g.context.pace)}</div>
+   <div>Market: ${g.spread_home==null?'no line yet':g.home+' '+sg(g.spread_home)+' · total '+f1(g.total_line)+' ('+(g.n_books||0)+' books)'}</div>
+   ${g.edge!=null?`<div>Spread edge <b class="acc">${sg(g.edge)}</b> → ${g.pick_side} ${sg(g.pick_line)} ${g.pick_flag?'<span class="pill flag">flag</span>':''}</div>`:''}
+   ${g.t_edge!=null?`<div>Total edge <b class="acc">${sg(g.t_edge)}</b> → ${g.pick_total} ${g.total_flag?'<span class="pill flag">flag</span>':''}</div>`:''}
+   <div class="muted">Rest: ${g.away} ${g.context.rest_away}d${g.context.b2b_away?' (B2B)':''} · ${g.home} ${g.context.rest_home}d${g.context.b2b_home?' (B2B)':''}</div></div>
+   <div><h3>Where the margin comes from</h3>${compBars(g.components)}</div></div></div>`;
+  h+=`<div class="card"><h3>Position vs position</h3><table><tr><th>Unit</th><th>${g.away} proj pts/100</th><th>${g.home} proj pts/100</th><th>${g.away} talent</th><th>${g.home} talent</th></tr>`+
+     Object.entries(g.units).map(([r,u])=>`<tr><td>${R[r]}</td><td>${f1(u.away)}</td><td>${f1(u.home)}</td><td>${sg(u.talent_away)}</td><td>${sg(u.talent_home)}</td></tr>`).join('')+
+     `</table><p class="note">Projected points per 100 possessions each unit scores against the opponent's same unit (offense vs what that defense allows to the position). Talent = available players' minutes-weighted impact vs league.</p></div>`;
+  const pf=g.cards.home.profile, pa=g.cards.away.profile;
+  const st=[['eFG%','efg','defg',1],['TOV%','tov','dtov',-1],['OREB%','orb','dorb',1],['FT rate','ftr','dftr',1],['3PA rate','par3','dpar3',0]];
+  h+=`<div class="card"><h3>Playing style (offense vs the defense it faces)</h3><table><tr><th></th><th>${g.away} off</th><th>${g.home} def allows</th><th>${g.home} off</th><th>${g.away} def allows</th></tr>`+
+     st.map(([n,o,d])=>`<tr><td>${n}</td><td>${pct(pa[o])}</td><td>${pct(pf[d])}</td><td>${pct(pf[o])}</td><td>${pct(pa[d])}</td></tr>`).join('')+
+     `<tr><td>Pace</td><td>${f1(pa.pace)}</td><td></td><td>${f1(pf.pace)}</td><td></td></tr><tr><td>Adj ORtg / DRtg</td><td>${f1(pa.ortg)} / ${f1(pa.drtg)}</td><td></td><td>${f1(pf.ortg)} / ${f1(pf.drtg)}</td><td></td></tr></table></div>`;
+  const ros=(c,inj)=>`<table><tr><th>Player</th><th>Unit</th><th>Exp min</th><th>Rating</th><th>Status</th></tr>`+c.players.map(p=>`<tr><td>${p.name}</td><td>${p.role}</td><td>${f1(p.exp_min)}</td><td>${f1(p.rating)}</td><td class="${p.p_play<1?'bad':''}">${p.p_play<1?(p.p_play==0?'OUT':Math.round(p.p_play*100)+'%'):''}</td></tr>`).join('')+'</table>'+
+     (inj.length?'<h3>Injury report</h3>'+inj.map(i=>`<div class="note"><b>${i.name}</b> — ${i.status}: ${i.detail||''}</div>`).join(''):'');
+  h+=`<div class="grid"><div class="card"><h3>${g.away_name}</h3>${ros(g.cards.away,g.injuries.away)}</div><div class="card"><h3>${g.home_name}</h3>${ros(g.cards.home,g.injuries.home)}</div></div>`;
+  app.innerHTML=h;
+}
+async function teams(){
+  const d=await J('/api/teams');
+  let h=`<div class="card scroll"><h2>Team ratings</h2><table><tr><th>Team</th><th>Net</th><th>ORtg</th><th>DRtg</th><th>Pace</th><th>Talent</th><th>G</th><th>W</th><th>B</th><th>eFG</th><th>Opp eFG</th><th>TOV</th><th>OREB</th><th>FTr</th><th>3PAr</th></tr>`;
+  for(const t of d.teams) h+=`<tr><td>${t.name}</td><td class="${t.net>0?'good':'bad'}">${sg(t.net)}</td><td>${f1(t.ortg)}</td><td>${f1(t.drtg)}</td><td>${f1(t.pace)}</td><td>${f1(t.talent)}</td><td>${sg(t.t_G)}</td><td>${sg(t.t_W)}</td><td>${sg(t.t_B)}</td><td>${pct(t.efg)}</td><td>${pct(t.defg)}</td><td>${pct(t.tov)}</td><td>${pct(t.orb)}</td><td>${pct(t.ftr)}</td><td>${pct(t.par3)}</td></tr>`;
+  app.innerHTML=h+`</table><p class="note">Opponent-adjusted ratings per 100 possessions (recent-weighted). Talent = healthy rotation's minutes-weighted impact per 36; G/W/B = unit talent vs league.</p></div>`;
+}
+async function backtest(){
+  const {report:r,model:m}=await J('/api/backtest');
+  if(!r){app.innerHTML='<div class="card">No backtest yet.</div>';return}
+  const tb=(rows)=>'<table><tr><th>|Edge| ≥</th><th>Games</th><th>Hit</th><th>ROI @ −110</th></tr>'+rows.map(x=>`<tr><td>${x.min_edge}</td><td>${x.n}</td><td class="${x.hit>0.524?'good':'bad'}">${pct(x.hit)}</td><td>${(100*x.roi).toFixed(1)}%</td></tr>`).join('')+'</table>';
+  let h=`<div class="card"><h2>Walk-forward backtest</h2><p class="muted">${r.n_games} games, seasons ${r.seasons.join(', ')} (labels = season end year). Weights refit monthly on prior games only; all state point-in-time. Lines: ESPN archived pregame consensus.</p>
+  <div class="grid"><div><h3>Margin</h3><table><tr><th></th><th>Model</th><th>Market</th></tr><tr><td>MAE</td><td>${r.margin.model_mae}</td><td>${r.margin.market_mae}</td></tr><tr><td>Correlation w/ result</td><td>${r.margin.model_corr}</td><td>${r.margin.market_corr}</td></tr></table>
+  <p class="note">Model vs market correlation ${r.margin.model_vs_market_corr}. Best MAE blend puts weight ${r.margin.best_blend_w_model[0]} on the model.</p></div>
+  <div><h3>Total</h3><table><tr><th></th><th>Model</th><th>Market</th></tr><tr><td>MAE</td><td>${r.total.model_mae}</td><td>${r.total.market_mae}</td></tr><tr><td>Correlation</td><td>${r.total.model_corr}</td><td>${r.total.market_corr}</td></tr></table>
+  <p class="note">Best MAE blend weight on model: ${r.total.best_blend_w_model[0]}.</p></div></div></div>
+  <div class="grid"><div class="card"><h3>Against the spread</h3>${tb(r.ats)}</div><div class="card"><h3>Over / under</h3>${tb(r.ou)}</div></div>
+  <div class="card scroll"><h3>By season</h3><table><tr><th>Season</th><th>Games</th><th>Model MAE</th><th>Market MAE</th><th>ATS</th><th>ATS |edge|≥3</th><th>O/U</th><th>Total MAE model / mkt</th></tr>`+
+  r.by_season.map(s=>`<tr><td>${s.season-1}-${String(s.season).slice(2)}</td><td>${s.n}</td><td>${s.model_mae}</td><td>${s.market_mae}</td><td>${pct(s.ats_hit)}</td><td>${pct(s.ats_hit_edge3)} (n=${s.n_edge3})</td><td>${pct(s.ou_hit)}</td><td>${s.total_model_mae} / ${s.total_market_mae}</td></tr>`).join('')+`</table></div>
+  <div class="card"><h3>Current weights (points per 1 SD of each layer)</h3><table>`+Object.entries(m.margin.coef).map(([k,v])=>`<tr><td>${k}</td><td>${sg(v)}</td></tr>`).join('')+`<tr><td>home court</td><td>${sg(m.margin.intercept)}</td></tr></table></div>`;
+  app.innerHTML=h;
+}
+async function record(){
+  const r=await J('/api/record');
+  if(!r.n){app.innerHTML='<div class="card muted">No graded games yet. Every board is saved before tip and graded here after the final.</div>';return}
+  const w=x=>x&&x.pct!=null?`${x.w}-${x.l} (${pct(x.pct)})`:'—';
+  let h=`<div class="card"><h2>Live record</h2><p>ATS all ${w(r.ats_all)} · flagged ${w(r.ats_flagged)} · O/U all ${w(r.ou_all)} · flagged ${w(r.ou_flagged)} · margin MAE ${r.margin_mae} (market ${r.market_mae})</p></div>
+  <div class="card scroll"><table><tr><th>Date</th><th>Game</th><th>Model</th><th>Line</th><th>Edge</th><th>Lean</th><th>Final</th><th>ATS</th><th>Total / line</th><th>O/U</th></tr>`;
+  for(const x of r.rows) h+=`<tr><td>${x.date}</td><td>${x.away} @ ${x.home}</td><td>${sg(x.pred_margin)}</td><td>${sg(x.spread_home)}</td><td>${sg(x.edge)}</td><td>${x.pick_side||''}${x.pick_flag?' ★':''}</td><td>${x.away_pts}-${x.home_pts}</td><td class="${x.ats_win?'good':'bad'}">${x.ats_win==null?'push':x.ats_win?'W':'L'}</td><td>${f1(x.pred_total)} / ${f1(x.total_line)}</td><td class="${x.ou_win?'good':'bad'}">${x.ou_win==null?'—':x.ou_win?'W':'L'}</td></tr>`;
+  app.innerHTML=h+'</table></div>';
+}
+async function refresh(){
+  const s=await J('/api/refresh/status');
+  app.innerHTML=`<div class="card"><h2>Refresh</h2><p class="muted">Full = ESPN history + rebuild + refit + backtest + boards. Light = injuries + odds + boards (3 Odds API credits).</p>
+   <input id="tok" type="password" placeholder="REFRESH_TOKEN"> <button onclick="go('light')">Light refresh</button> <button onclick="go('full')">Full refresh</button> <span id="msg"></span>
+   <h3>Status</h3><pre style="white-space:pre-wrap" class="note">${JSON.stringify({running:s.running,last_full:s.last_full,last_light:s.last_light,last_error:s.last_error},null,1)}\n\n${(s.log||[]).join('\n')}</pre></div>`;
+}
+async function go(kind){
+  const r=await fetch('/api/refresh?kind='+kind,{method:'POST',headers:{'X-Refresh-Token':$('#tok').value}}); const j=await r.json();
+  $('#msg').textContent=r.ok?'started…':(j.error||j.reason); setTimeout(refresh,4000);
+}
+route();
+</script>
+</body>
+</html>

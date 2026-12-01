@@ -1,0 +1,234 @@
+{
+ "n_games": 9957,
+ "seasons": [
+  2019,
+  2020,
+  2021,
+  2022,
+  2023,
+  2024,
+  2025,
+  2026,
+  2027
+ ],
+ "margin": {
+  "model_mae": 10.734,
+  "market_mae": 10.48,
+  "model_corr": 0.435,
+  "market_corr": 0.469,
+  "model_vs_market_corr": 0.934,
+  "best_blend_w_model": [
+   0.0,
+   10.48
+  ]
+ },
+ "total": {
+  "model_mae": 14.954,
+  "market_mae": 14.334,
+  "model_corr": 0.372,
+  "market_corr": 0.456,
+  "best_blend_w_model": [
+   0.0,
+   14.334
+  ]
+ },
+ "ats": [
+  {
+   "min_edge": 0,
+   "n": 9857,
+   "hit": 0.4915,
+   "roi": -0.0616
+  },
+  {
+   "min_edge": 1,
+   "n": 6973,
+   "hit": 0.4905,
+   "roi": -0.0637
+  },
+  {
+   "min_edge": 2,
+   "n": 4312,
+   "hit": 0.4845,
+   "roi": -0.0751
+  },
+  {
+   "min_edge": 3,
+   "n": 2362,
+   "hit": 0.4788,
+   "roi": -0.0859
+  },
+  {
+   "min_edge": 4,
+   "n": 1151,
+   "hit": 0.4692,
+   "roi": -0.1043
+  },
+  {
+   "min_edge": 5,
+   "n": 502,
+   "hit": 0.4721,
+   "roi": -0.0987
+  },
+  {
+   "min_edge": 7,
+   "n": 77,
+   "hit": 0.4026,
+   "roi": -0.2314
+  }
+ ],
+ "ou": [
+  {
+   "min_edge": 0,
+   "n": 9887,
+   "hit": 0.4882,
+   "roi": -0.0679
+  },
+  {
+   "min_edge": 1,
+   "n": 8198,
+   "hit": 0.4878,
+   "roi": -0.0687
+  },
+  {
+   "min_edge": 2,
+   "n": 6626,
+   "hit": 0.487,
+   "roi": -0.0702
+  },
+  {
+   "min_edge": 3,
+   "n": 5220,
+   "hit": 0.4879,
+   "roi": -0.0685
+  },
+  {
+   "min_edge": 4,
+   "n": 3960,
+   "hit": 0.4869,
+   "roi": -0.0705
+  },
+  {
+   "min_edge": 5,
+   "n": 2890,
+   "hit": 0.4775,
+   "roi": -0.0884
+  },
+  {
+   "min_edge": 7,
+   "n": 1440,
+   "hit": 0.4708,
+   "roi": -0.1011
+  }
+ ],
+ "cover_k": -0.0167,
+ "by_season": [
+  {
+   "season": 2019,
+   "n": 917,
+   "model_mae": 10.25,
+   "market_mae": 10.03,
+   "ats_hit": 0.5006,
+   "ats_hit_edge3": 0.5244,
+   "n_edge3": 225,
+   "ou_hit": 0.4812,
+   "total_model_mae": 15.79,
+   "total_market_mae": 14.72
+  },
+  {
+   "season": 2020,
+   "n": 971,
+   "model_mae": 10.09,
+   "market_mae": 9.93,
+   "ats_hit": 0.5053,
+   "ats_hit_edge3": 0.4973,
+   "n_edge3": 187,
+   "ou_hit": 0.4938,
+   "total_model_mae": 15.22,
+   "total_market_mae": 14.7
+  },
+  {
+   "season": 2021,
+   "n": 1168,
+   "model_mae": 10.94,
+   "market_mae": 10.77,
+   "ats_hit": 0.5052,
+   "ats_hit_edge3": 0.4879,
+   "n_edge3": 330,
+   "ou_hit": 0.4737,
+   "total_model_mae": 14.8,
+   "total_market_mae": 14.47
+  },
+  {
+   "season": 2022,
+   "n": 1322,
+   "model_mae": 10.99,
+   "market_mae": 10.69,
+   "ats_hit": 0.487,
+   "ats_hit_edge3": 0.4256,
+   "n_edge3": 242,
+   "ou_hit": 0.4682,
+   "total_model_mae": 14.95,
+   "total_market_mae": 14.15
+  },
+  {
+   "season": 2023,
+   "n": 1320,
+   "model_mae": 10.08,
+   "market_mae": 9.82,
+   "ats_hit": 0.4992,
+   "ats_hit_edge3": 0.495,
+   "n_edge3": 301,
+   "ou_hit": 0.4958,
+   "total_model_mae": 14.77,
+   "total_market_mae": 14.13
+  },
+  {
+   "season": 2024,
+   "n": 1319,
+   "model_mae": 10.92,
+   "market_mae": 10.65,
+   "ats_hit": 0.4832,
+   "ats_hit_edge3": 0.4716,
+   "n_edge3": 282,
+   "ou_hit": 0.5099,
+   "total_model_mae": 14.65,
+   "total_market_mae": 14.13
+  },
+  {
+   "season": 2025,
+   "n": 1320,
+   "model_mae": 10.96,
+   "market_mae": 10.64,
+   "ats_hit": 0.4818,
+   "ats_hit_edge3": 0.4501,
+   "n_edge3": 351,
+   "ou_hit": 0.4955,
+   "total_model_mae": 14.65,
+   "total_market_mae": 14.13
+  },
+  {
+   "season": 2026,
+   "n": 1317,
+   "model_mae": 11.29,
+   "market_mae": 11.0,
+   "ats_hit": 0.4844,
+   "ats_hit_edge3": 0.4828,
+   "n_edge3": 377,
+   "ou_hit": 0.492,
+   "total_model_mae": 15.14,
+   "total_market_mae": 14.51
+  },
+  {
+   "season": 2027,
+   "n": 303,
+   "model_mae": 11.01,
+   "market_mae": 10.8,
+   "ats_hit": 0.4653,
+   "ats_hit_edge3": 0.5075,
+   "n_edge3": 67,
+   "ou_hit": 0.4587,
+   "total_model_mae": 14.83,
+   "total_market_mae": 14.19
+  }
+ ]
+}
