@@ -32,7 +32,7 @@ td.big{font-weight:700}.grid1{display:grid;gap:12px}
 </head>
 <body>
 <header><b>NBA Engine</b>
-<nav id="nav"><a href="#/slate">Slate</a><a href="#/teams">Teams</a><a href="#/backtest">Backtest</a><a href="#/record">Record</a><a href="#/refresh">Refresh</a></nav>
+<nav id="nav"><a href="#/slate">Slate</a><a href="#/matchups">Matchups</a><a href="#/teams">Teams</a><a href="#/backtest">Backtest</a><a href="#/record">Record</a><a href="#/refresh">Refresh</a></nav>
 <span id="hdr" class="muted"></span></header>
 <main id="app">Loading…</main>
 <script>
@@ -45,7 +45,7 @@ function todayET(){return new Date().toLocaleDateString('en-CA',{timeZone:'Ameri
 async function route(){
   const h=location.hash||'#/slate'; document.querySelectorAll('#nav a').forEach(a=>a.classList.toggle('on',h.startsWith(a.getAttribute('href'))));
   const [_,page,arg]=h.split('/');
-  try{ if(page==='game') return game(arg,h.split('/')[3]); if(page==='teams') return teams(); if(page==='backtest') return backtest();
+  try{ if(page==='game') return game(arg,h.split('/')[3]); if(page==='matchups') return matchups(arg); if(page==='teams') return teams(); if(page==='backtest') return backtest();
        if(page==='record') return record(); if(page==='refresh') return refresh(); return slate(arg); }
   catch(e){app.innerHTML='<div class="card bad">'+e+'</div>'}
 }
@@ -60,7 +60,7 @@ async function slate(day){
    <input type="date" value="${day}" onchange="location.hash='#/slate/'+this.value">
    <span class="note">Spread = home team's line (− = home favored). Edge = model margin − market margin. Flags at |edge| ≥ ${b.min_edge_spread} (spread) / ${b.min_edge_total} (total).</span></div>`;
   if(!b.games||!b.games.length){app.innerHTML=h+`<div class="card muted">${b.error||'No games on this date.'}</div>`;return}
-  h+=`<div class="card scroll"><table><tr><th>Game</th><th>Tip</th><th>Model</th><th>Fair line</th><th>Market</th><th>Edge</th><th>Lean</th><th>Model total</th><th>Market</th><th>Edge</th><th>Lean</th><th>Edge history*</th></tr>`;
+  h+=`<div class="card scroll"><table><tr><th>Game</th><th>Tip</th><th>Model</th><th>Fair line</th><th>Market</th><th>Edge</th><th>Lean</th><th>Model total</th><th>Market</th><th>Edge</th><th>Lean</th><th>Edge history*</th><th></th></tr>`;
   for(const g of b.games){
     const final=g.status==='STATUS_FINAL';
     h+=`<tr><td><a class="g" href="#/game/${g.game_id}/${b.date}">${g.away} @ ${g.home}</a>${final?` <span class="muted">${g.away_pts}-${g.home_pts} F</span>`:''}</td>
@@ -71,7 +71,7 @@ async function slate(day){
      <td>${g.pick_side?`<span class="pill ${g.pick_flag?'flag':''}">${g.pick_side} ${sg(g.pick_line)}</span>`:'—'}</td>
      <td>${f1(g.pred_total)}</td><td>${f1(g.total_line)}</td><td class="${Math.abs(g.t_edge||0)>=b.min_edge_total?'acc':''}">${sg(g.t_edge)}</td>
      <td>${g.pick_total?`<span class="pill ${g.total_flag?'flag':''}">${g.pick_total}</span>`:'—'}</td>
-     <td class="muted">${g.edge_hist?`ATS ${pct(g.edge_hist.hit)} (n=${g.edge_hist.n})`:''}</td></tr>`;
+     <td class="muted">${g.edge_hist?`ATS ${pct(g.edge_hist.hit)} (n=${g.edge_hist.n})`:''}</td><td><a class="pill" href="#/game/${g.game_id}/${b.date}">Matchup →</a></td></tr>`;
   }
   h+=`</table><p class="note">* Out-of-sample hit rate of spread edges at least this big in the walk-forward backtest (2024-25 →). Break-even at −110 is 52.4%. The market has been the better predictor so far; treat leans as research, not bets.</p></div>`;
   app.innerHTML=h;
@@ -121,7 +121,7 @@ async function game(id,day){
   if(d.error){app.innerHTML=`<div class="card">${d.error}</div>`;return}
   const g=d.game, H=g.home, A=g.away, hp=Math.round(100*(g.home_win_prob??0.5)), ap=100-hp;
   const fin=g.status==='STATUS_FINAL', live=g.status&&!fin&&g.status!=='STATUS_SCHEDULED';
-  let h=`<div class="card"><a href="#/slate/${d.date}" class="muted">← ${d.date} slate</a>
+  let h=`<div class="card"><a href="#/matchups/${d.date}" class="muted">← all matchups ${d.date}</a>
    <h2 style="margin-top:6px">${g.away_name} at ${g.home_name}</h2>
    <div class="muted">${new Date(g.tip_utc).toLocaleString([], {weekday:'long',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}${g.neutral?' · neutral site':''}${fin?` · <b>FINAL ${A} ${g.away_pts} – ${g.home_pts} ${H}</b>`:live?` · LIVE ${A} ${g.away_pts} – ${g.home_pts} ${H}`:''}</div>
    <div class="hero"><div><div class="tm">${A}</div><div class="pts">${f1(g.pred_away)}</div></div><div class="muted">at</div><div><div class="tm">${H}</div><div class="pts">${f1(g.pred_home)}</div></div></div>
@@ -171,6 +171,27 @@ async function game(id,day){
   h+=`<p class="note" style="text-align:center">Every number on this page comes from the same projection as the slate. Model output for research, not betting advice.</p>`;
   app.innerHTML=h;
   let n=0; app.querySelectorAll('.sec').forEach(c=>{n++; const hd=c.querySelector('.sh'); hd.insertAdjacentHTML('afterbegin',`<span class="acc">${String(n).padStart(2,'0')} /</span> `); hd.onclick=()=>c.classList.toggle('closed');});
+}
+async function matchups(day){
+  day=day||todayET();
+  app.innerHTML='Loading matchups…';
+  const b=BOARD=await J('/api/slate?date='+day);
+  let h=`<div class="card" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><h2 style="margin:0">Matchups</h2>
+   <input type="date" value="${day}" onchange="location.hash='#/matchups/'+this.value"><span class="note">Pick a game for the full breakdown: lineups, projected box score, form, head-to-head.</span></div>`;
+  if(!b.games||!b.games.length){app.innerHTML=h+`<div class="card muted">${b.error||'No games on this date.'}</div>`;return}
+  h+='<div class="grid">';
+  for(const g of b.games){
+    const l=g.lineups||{}, ls=x=>x&&x.source==='official'?'<span class="good">starters in</span>':x&&x.posted?'active list in':x&&x.source==='depth'?'projected five':'lineup pending';
+    const fin=g.status==='STATUS_FINAL';
+    h+=`<a class="g card" style="display:block" href="#/game/${g.game_id}/${b.date}">
+     <div class="muted">${tip(g.tip_utc)}${fin?' · FINAL '+g.away_pts+'-'+g.home_pts:''}</div>
+     <div style="display:flex;justify-content:space-between;font-size:18px;margin:6px 0"><span>${g.away_name}</span><b>${f1(g.pred_away)}</b></div>
+     <div style="display:flex;justify-content:space-between;font-size:18px;margin:6px 0"><span>${g.home_name}</span><b>${f1(g.pred_home)}</b></div>
+     <div class="note">Model ${g.home} ${sg(g.fair_spread_home)} · market ${g.spread_home==null?'—':g.home+' '+sg(g.spread_home)} · total ${f1(g.pred_total)} / ${f1(g.total_line)} · ${g.home} win ${Math.round(100*(g.home_win_prob??.5))}%</div>
+     <div class="note">${g.away}: ${ls(l.away)} · ${g.home}: ${ls(l.home)}</div>
+     <div class="acc" style="margin-top:6px">Open matchup →</div></a>`;
+  }
+  app.innerHTML=h+'</div>';
 }
 async function teams(){
   const d=await J('/api/teams');

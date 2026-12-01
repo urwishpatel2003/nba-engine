@@ -48,7 +48,9 @@ def _token_ok():
 
 @app.get("/")
 def index():
-    return render_template("index.html")
+    resp = app.make_response(render_template("index.html"))
+    resp.headers["Cache-Control"] = "no-store"          # a redeploy shows up on the next load
+    return resp
 
 
 @app.get("/api/health")
