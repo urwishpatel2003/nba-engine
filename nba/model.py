@@ -7,7 +7,8 @@ Each layer is first turned into POINTS so the fitted weights read like the NFL e
 components ("where the margin comes from"):
 
   talent    squad talent differential (available players, minutes-weighted impact/36)
-  injury    how far each side's available talent sits below its own recent norm
+  val/lost  lineup: value of who is available (minutes x impact over replacement, not
+            re-spread), and how far that sits below the team's recent norm
   pos_G/W/B position-vs-position talent edge per role (guards, wings, bigs)
   units     role-production matchup: off_role vs opponent def_role, per 100 x pace
   style     four-factor matchup -> points per possession (STYLE_PPP fit) x pace
@@ -37,7 +38,13 @@ from nba.config import PROC
 # eFG dominates (Dean Oliver's ordering); the fit reproduces actual PPP with r=0.971.
 STYLE_PPP = {"intercept": 0.291, "efg": 1.497, "tov": -1.218, "orb": 0.519, "ftr": 0.188}
 
-MARGIN_FEATURES = ["talent", "injury", "pos_G", "pos_W", "pos_B", "units", "style", "ratings",
+# "val"/"lost" replaced "injury" on 2026-12-01 (walk-forward 2018-19 on, 9,957 games: margin MAE
+# 10.707 -> 10.663, corr .435 -> .441; scratchpad experiment in the commit message). `squad` talent
+# re-spreads minutes to 240, so a star sitting barely moved it (Harden + Mobley out = -1.5 pts);
+# `val` keeps the hole (~0.6 pt per unit, a 35-min star ~2-3 pts). `lost` (value missing vs the
+# team's recent norm) comes in with a small POSITIVE weight: recent team ratings already carry
+# part of an absence that has lasted a while. The page shows the two as one "lineup" bar.
+MARGIN_FEATURES = ["talent", "val", "lost", "pos_G", "pos_W", "pos_B", "units", "style", "ratings",
                    "rest", "b2b_h", "b2b_a", "neutral"]
 TOTAL_FEATURES = ["t_units", "t_style", "t_ratings", "t_pace", "t_env", "t_talent", "t_b2b", "t_3pt"]
 RIDGE_ALPHA = 25.0     # strong-ish: layers are collinear (all measure team quality); shrink, don't pick
@@ -55,7 +62,9 @@ def design(F: pd.DataFrame) -> pd.DataFrame:
     sh = style_ppp(F.efg_h, F.tov_h, F.orb_h, F.ftr_h) * 100
     sa = style_ppp(F.efg_a, F.tov_a, F.orb_a, F.ftr_a) * 100
     X["talent"] = F.talent_h - F.talent_a
-    X["injury"] = F.inj_h - F.inj_a
+    X["injury"] = F.inj_h - F.inj_a                     # kept for reference; not in MARGIN_FEATURES
+    X["val"] = F.val_h - F.val_a                        # available value, not re-spread (state.League.value)
+    X["lost"] = F.lost_h - F.lost_a                     # value missing vs each team's recent norm
     for r in ("G", "W", "B"):
         X[f"pos_{r}"] = F[f"t{r}_h"] - F[f"t{r}_a"]
     X["units"] = (F.pos_h - F.pos_a) * pace
@@ -111,6 +120,8 @@ class Engine:
         zm = (X[MARGIN_FEATURES] - self.mu_m) / self.sd_m
         C = zm * self.m.coef_
         C["hfa"] = self.m.intercept_
+        if "val" in C and "lost" in C:                  # one bar: who is available tonight
+            C["lineup"] = C.pop("val") + C.pop("lost")
         return C
 
     def to_json(self) -> dict:

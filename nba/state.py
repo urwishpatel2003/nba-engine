@@ -55,6 +55,8 @@ ROLES = ("G", "W", "B")
 # ──── tuned constants (each with its reason) ─────────────────────────
 PLAYER_DECAY = 0.98     # per game played: half-life ~35 games — talent is sticky; grid-searched (backtest corr .477 vs .476 at .96)
 PRIOR_MIN = 250.0       # minutes of replacement-level prior: ~8 full games before data dominates
+VAL_MAX_MIN = 40.0      # expected-minutes cap inside `value`
+VAL_ALPHA = 0.10        # value norm EWMA: same half-life (~7 games) as the team ratings it corrects
 REPL_36 = 9.0           # impact36 of a fringe-rotation player (≈ 20th-pct of rotation players)
 MIN_ALPHA = 0.30        # expected-minutes EWMA: reacts within ~3 games to a role change
 TEAM_ALPHA = 0.10       # team style/unit EWMA: half-life ~7 games; faster windows helped totals (corr .34 vs .33) at no margin cost
@@ -126,6 +128,7 @@ class League:
         self.last_game = {}                 # team -> date
         self.gp = defaultdict(int)          # team -> games this season
         self.talent_ewm = {}                # team -> EWMA of its available talent
+        self.val_ewm = {}                   # team -> EWMA of its available value (see `value`)
         self.season = None
 
     # ── player helpers ───────────────────────────────────────────────
@@ -181,6 +184,16 @@ class League:
             out[f"m_{role}"] += m
         return out
 
+    def value(self, avail) -> float:
+        """Points-scale value of who is available: sum over players of expected-minutes share
+        x (impact36 - replacement), NOT re-spread to 240. `squad` re-spreads the minutes, so a
+        star sitting barely moves it (his minutes go to the bench at nearly the same average);
+        this keeps the star's absence as a hole, the way a line moves."""
+        if not isinstance(avail, dict):
+            avail = {p: 1.0 for p in avail}
+        return sum(min(VAL_MAX_MIN, self.p_min.get(p, 0.0)) / 48.0 * pr * (self.rating(p) - REPL_36)
+                   for p, pr in avail.items() if pr > 0)
+
     # ── features for one game, BEFORE it is played ───────────────────
     def snapshot(self, g: dict, avail_h: list[str], avail_a: list[str]) -> dict:
         H, A, d = g["home"], g["away"], pd.Timestamp(g["date"])
@@ -190,6 +203,11 @@ class League:
         f["talent_h"], f["talent_a"] = sh["talent"], sa["talent"]
         f["inj_h"] = sh["talent"] - self.talent_ewm.get(H, sh["talent"])   # vs the team's norm
         f["inj_a"] = sa["talent"] - self.talent_ewm.get(A, sa["talent"])
+        for side, t, av in (("h", H, avail_h), ("a", A, avail_a)):
+            v = self.value(av)
+            f[f"val_{side}"] = v
+            norm = getattr(self, "val_ewm", {})           # state pickled before 2026-12-01 lacks it
+            f[f"lost_{side}"] = norm.get(t, v) - v         # value missing vs the team's recent norm
         for r in ROLES:
             f[f"t{r}_h"], f[f"t{r}_a"] = sh[f"t_{r}"], sa[f"t_{r}"]
 
@@ -223,7 +241,7 @@ class League:
         return f
 
     # ── update with a final ──────────────────────────────────────────
-    def update(self, g: dict, pl: pd.DataFrame, avail_talent: dict):
+    def update(self, g: dict, pl: pd.DataFrame, avail_talent: dict, avail_val: dict | None = None):
         H, A, d = g["home"], g["away"], pd.Timestamp(g["date"])
         mins = 48 + 5 * max(0, int(g.get("periods", 4)) - 4)
         ph = possessions(g["home_fga"], g["home_oreb"], g["home_tov"], g["home_fta"])
@@ -306,6 +324,11 @@ class League:
         for t in (H, A):
             tal = avail_talent[t]
             self.talent_ewm[t] = tal if t not in self.talent_ewm else self.talent_ewm[t] + 0.15 * (tal - self.talent_ewm[t])
+            if avail_val:
+                if not hasattr(self, "val_ewm"):
+                    self.val_ewm = {}
+                v = avail_val[t]
+                self.val_ewm[t] = v if t not in self.val_ewm else self.val_ewm[t] + VAL_ALPHA * (v - self.val_ewm[t])
             self.last_game[t] = d
             self.gp[t] += 1
 
@@ -353,9 +376,10 @@ def build(games=None, players=None, lines=None, return_state=False):
             f = L.snapshot(g, av_h, av_a)
             f.update({"home_pts": g["home_pts"], "away_pts": g["away_pts"], "season_type": g["season_type"]})
             feats.append(f)
-            pending.append((g, pl, {g["home"]: f["talent_h"], g["away"]: f["talent_a"]}))
-        for g, pl, tal in pending:                      # results land only after the whole day
-            L.update(g, pl, tal)
+            pending.append((g, pl, {g["home"]: f["talent_h"], g["away"]: f["talent_a"]},
+                            {g["home"]: f["val_h"], g["away"]: f["val_a"]}))
+        for g, pl, tal, val in pending:                 # results land only after the whole day
+            L.update(g, pl, tal, val)
     F = pd.DataFrame(feats)
     F = F.merge(lines[["game_id", "spread_home", "total_line", "line_source"]], on="game_id", how="left")
     F["margin"] = F["home_pts"] - F["away_pts"]

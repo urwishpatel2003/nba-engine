@@ -43,6 +43,12 @@ NBA_NO_SCHEDULER=1 python -m app.server   # http://localhost:5000
 3. **Playing style**: four factors + 3PA rate + pace, offense vs the factors the opponent's
    defense allows, mapped to points per possession (`STYLE_PPP`, fit on 2023-24 only).
 
+4. **Lineup value** (`League.value`, features `val`/`lost`, added 2026-12-01): who is available,
+   as expected-minutes share x (impact36 - replacement), NOT re-spread to 240 — so a star sitting
+   leaves a hole (Harden out: -2.1 pts; Harden + Mobley: -3.9) instead of the ~0.7 the re-spread
+   squad talent gave. `lost` = value below the team's recent norm (recent ratings already carry a
+   long absence). Walk-forward margin MAE 10.73 -> 10.69. Shown as one "Lineup" bar.
+
 Plus opponent-adjusted ratings, rest, back-to-backs, home court. A ridge fit turns the layers
 (each already in points) into margin and total; `Engine.components` shows where the margin
 comes from. Constants carry inline reasons; keep the reason next to the number when tuning.
