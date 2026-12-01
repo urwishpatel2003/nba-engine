@@ -31,7 +31,7 @@ from datetime import timedelta
 
 import pandas as pd
 
-from nba import espn, odds as odds_mod, ledger
+from nba import espn, odds as odds_mod, ledger, lineups as lineups_mod
 from nba.config import PROC, TZ
 from nba.slate import build_board, save_board
 
@@ -116,7 +116,12 @@ def light_refresh(days=None, fetch_odds=True):
             log(f"scoreboard {d.date()} failed: {e}")
             continue
         ledger.freeze_started({g["game_id"]: g["status"] for g in sched})
-        b = build_board(d, L, eng, sched, inj, od, bt)
+        try:
+            lu = lineups_mod.fetch(sched, log=log)
+        except Exception as e:
+            log(f"lineups failed (using cache): {e}")
+            lu = lineups_mod.load()
+        b = build_board(d, L, eng, sched, inj, od, bt, lu)
         save_board(b)
         n = ledger.record(b)
         log(f"board {b['date']}: {len(b['games'])} games ({n} ledger rows open)")
@@ -131,7 +136,10 @@ def run(kind="full", **kw):
     try:
         if kind == "full":
             full_refresh(**kw)
-        light_refresh()
+        if kind == "lineups":                      # pre-tip: injuries + active lists, no odds credits
+            light_refresh(days=[today_et()], fetch_odds=False)
+        else:
+            light_refresh()
         STATUS["last_error"] = None
     except Exception as e:
         STATUS["last_error"] = f"{e}"

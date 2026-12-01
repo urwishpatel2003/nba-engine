@@ -21,7 +21,13 @@ th{color:var(--muted);font-weight:500;font-size:12px}td:first-child,th:first-chi
 a.g{color:var(--text);text-decoration:none}a.g:hover{color:var(--blue)}
 input,button,select{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:5px 9px}
 button{cursor:pointer}h2{font-size:16px;margin:4px 0 10px}h3{font-size:14px;margin:10px 0 6px;color:var(--muted)}
-.scroll{overflow-x:auto}.note{font-size:12px;color:var(--muted)}
+.scroll{overflow-x:auto}
+.sh{cursor:pointer}.sec.closed .sb{display:none}
+.hero{display:flex;justify-content:center;align-items:center;gap:40px;margin:14px 0}.hero .tm{font-size:15px;color:var(--muted);text-align:center}.hero .pts{font-size:40px;font-weight:700;text-align:center}
+.probbar{display:flex;height:24px;border-radius:6px;overflow:hidden;font-size:12px;font-weight:600;margin:6px 0}.probbar i{display:block;font-style:normal;padding:3px 8px;white-space:nowrap}
+table.box td,table.box th{padding:4px 6px;font-size:13px}table.box tr.st td:first-child{font-weight:600}table.box tr.tot td{border-top:2px solid var(--line);font-weight:600}
+td.big{font-weight:700}.grid1{display:grid;gap:12px}
+.s-p{font-size:10px;padding:0 5px;border-color:var(--blue);color:var(--blue)}.bad-p{font-size:10px;border-color:var(--bad);color:var(--bad)}.q-p{font-size:10px;border-color:#d29922;color:#d29922}.note{font-size:12px;color:var(--muted)}
 </style>
 </head>
 <body>
@@ -39,7 +45,7 @@ function todayET(){return new Date().toLocaleDateString('en-CA',{timeZone:'Ameri
 async function route(){
   const h=location.hash||'#/slate'; document.querySelectorAll('#nav a').forEach(a=>a.classList.toggle('on',h.startsWith(a.getAttribute('href'))));
   const [_,page,arg]=h.split('/');
-  try{ if(page==='game') return game(arg); if(page==='teams') return teams(); if(page==='backtest') return backtest();
+  try{ if(page==='game') return game(arg,h.split('/')[3]); if(page==='teams') return teams(); if(page==='backtest') return backtest();
        if(page==='record') return record(); if(page==='refresh') return refresh(); return slate(arg); }
   catch(e){app.innerHTML='<div class="card bad">'+e+'</div>'}
 }
@@ -57,7 +63,7 @@ async function slate(day){
   h+=`<div class="card scroll"><table><tr><th>Game</th><th>Tip</th><th>Model</th><th>Fair line</th><th>Market</th><th>Edge</th><th>Lean</th><th>Model total</th><th>Market</th><th>Edge</th><th>Lean</th><th>Edge history*</th></tr>`;
   for(const g of b.games){
     const final=g.status==='STATUS_FINAL';
-    h+=`<tr><td><a class="g" href="#/game/${g.game_id}">${g.away} @ ${g.home}</a>${final?` <span class="muted">${g.away_pts}-${g.home_pts} F</span>`:''}</td>
+    h+=`<tr><td><a class="g" href="#/game/${g.game_id}/${b.date}">${g.away} @ ${g.home}</a>${final?` <span class="muted">${g.away_pts}-${g.home_pts} F</span>`:''}</td>
      <td class="muted">${tip(g.tip_utc)}</td>
      <td>${f1(g.pred_away)}-${f1(g.pred_home)}</td><td>${g.home} ${sg(g.fair_spread_home)}</td>
      <td>${g.spread_home==null?'—':g.home+' '+sg(g.spread_home)}</td>
@@ -76,30 +82,95 @@ function compBars(c){
   const mx=Math.max(1,...Object.values(c).map(Math.abs));
   return '<table>'+Object.entries(c).sort((a,b)=>Math.abs(b[1])-Math.abs(a[1])).map(([k,v])=>`<tr><td>${names[k]||k}</td><td style="width:55%"><div class="bar"><i style="left:${v<0?50-50*Math.abs(v)/mx:50}%;width:${50*Math.abs(v)/mx}%;background:${v<0?'var(--bad)':'var(--good)'}"></i></div></td><td>${sg(v)}</td></tr>`).join('')+'</table><p class="note">Points toward the HOME team. Pieces sum to the projected margin.</p>';
 }
-async function game(id){
-  if(!BOARD||!BOARD.games.find(g=>g.game_id===id)) BOARD=await J('/api/slate');
-  const g=BOARD.games.find(x=>x.game_id===id); if(!g){app.innerHTML='<div class="card">Game not on the loaded board.</div>';return}
-  const R={G:'Guards',W:'Wings',B:'Bigs'};
-  let h=`<div class="card"><h2>${g.away_name} @ ${g.home_name}</h2>
-   <div class="grid"><div><div style="font-size:22px">${g.away} ${f1(g.pred_away)} — ${f1(g.pred_home)} ${g.home}</div>
-   <div class="muted">Fair line ${g.home} ${sg(g.fair_spread_home)} · total ${f1(g.pred_total)} · pace ${f1(g.context.pace)}</div>
-   <div>Market: ${g.spread_home==null?'no line yet':g.home+' '+sg(g.spread_home)+' · total '+f1(g.total_line)+' ('+(g.n_books||0)+' books)'}</div>
-   ${g.edge!=null?`<div>Spread edge <b class="acc">${sg(g.edge)}</b> → ${g.pick_side} ${sg(g.pick_line)} ${g.pick_flag?'<span class="pill flag">flag</span>':''}</div>`:''}
-   ${g.t_edge!=null?`<div>Total edge <b class="acc">${sg(g.t_edge)}</b> → ${g.pick_total} ${g.total_flag?'<span class="pill flag">flag</span>':''}</div>`:''}
-   <div class="muted">Rest: ${g.away} ${g.context.rest_away}d${g.context.b2b_away?' (B2B)':''} · ${g.home} ${g.context.rest_home}d${g.context.b2b_home?' (B2B)':''}</div></div>
-   <div><h3>Where the margin comes from</h3>${compBars(g.components)}</div></div></div>`;
-  h+=`<div class="card"><h3>Position vs position</h3><table><tr><th>Unit</th><th>${g.away} proj pts/100</th><th>${g.home} proj pts/100</th><th>${g.away} talent</th><th>${g.home} talent</th></tr>`+
-     Object.entries(g.units).map(([r,u])=>`<tr><td>${R[r]}</td><td>${f1(u.away)}</td><td>${f1(u.home)}</td><td>${sg(u.talent_away)}</td><td>${sg(u.talent_home)}</td></tr>`).join('')+
-     `</table><p class="note">Projected points per 100 possessions each unit scores against the opponent's same unit (offense vs what that defense allows to the position). Talent = available players' minutes-weighted impact vs league.</p></div>`;
+// ── matchup page: one numbered, collapsible section per question (the NFL engine's layout) ──
+const R3={G:'Guards',W:'Wings',B:'Bigs'};
+function sec(title,sub,body){return `<div class="card sec"><h2 class="sh">${title} <span class="muted" style="font-weight:400;font-size:12px">${sub||''}</span></h2><div class="sb">${body}</div></div>`}
+function statusTag(p){return p.p_play>=1?'':p.p_play==0?'<span class="pill bad-p">OUT</span>':`<span class="pill q-p">${Math.round(p.p_play*100)}%</span>`}
+function projBox(name,bx){
+  if(!bx||!bx.players||!bx.players.length) return `<h3>${name}</h3><div class="muted">No projection.</div>`;
+  const d=v=>v==null?'—':(+v).toFixed(1), t=bx.totals;
+  const sl=(m,a)=>`${d(m)}-${d(a)}`;
+  let h=`<h3>${name}</h3><div class="scroll"><table class="box"><tr><th>Player</th><th>MIN</th><th>PTS</th><th>REB</th><th>AST</th><th>3PM</th><th>FG</th><th>FT</th><th>STL</th><th>BLK</th><th>TOV</th></tr>`;
+  for(const p of bx.players){ if(p.min<1) continue;
+    h+=`<tr class="${p.starter?'st':''}"><td>${p.name} <span class="muted">${p.role||''}</span>${p.starter?' <span class="pill s-p">S</span>':''} ${statusTag(p)}</td><td>${d(p.min)}</td><td class="big">${d(p.pts)}</td><td>${d(p.reb)}</td><td>${d(p.ast)}</td><td>${d(p.fg3m)}</td><td>${sl(p.fgm,p.fga)}</td><td>${sl(p.ftm,p.fta)}</td><td>${d(p.stl)}</td><td>${d(p.blk)}</td><td>${d(p.tov)}</td></tr>`;}
+  h+=`<tr class="tot"><td>Team</td><td>${Math.round(t.min)}</td><td class="big">${d(t.pts)}</td><td>${d(t.reb)}</td><td>${d(t.ast)}</td><td>${d(t.fg3m)}</td><td>${sl(t.fgm,t.fga)} (${pct(t.fg_pct)})</td><td>${sl(t.ftm,t.fta)}</td><td>${d(t.stl)}</td><td>${d(t.blk)}</td><td>${d(t.tov)}</td></tr></table></div>`;
+  if(bx.out&&bx.out.length) h+=`<div class="note">Out (minutes re-spread): ${bx.out.map(x=>x.name).join(', ')}</div>`;
+  return h;
+}
+function realBox(b,title){
+  if(!b) return '';
+  let h='';
+  for(const tm of [b.away,b.home]){ const T=b.teams[tm]; if(!T) continue;
+    h+=`<h3>${tm} ${tm===b.home?b.home_pts:b.away_pts}</h3><div class="scroll"><table class="box"><tr><th>Player</th><th>MIN</th><th>PTS</th><th>REB</th><th>AST</th><th>3PM-A</th><th>FG</th><th>FT</th><th>STL</th><th>BLK</th><th>TOV</th><th>+/-</th></tr>`+
+    T.players.map(p=>`<tr class="${p.starter?'st':''}"><td>${p.name} <span class="muted">${p.pos||''}</span>${p.starter?' <span class="pill s-p">S</span>':''}</td><td>${Math.round(p.min)}</td><td class="big">${p.pts}</td><td>${p.reb}</td><td>${p.ast}</td><td>${p.fg3m}-${p.fg3a}</td><td>${p.fgm}-${p.fga}</td><td>${p.ftm}-${p.fta}</td><td>${p.stl}</td><td>${p.blk}</td><td>${p.tov}</td><td class="${p.pm>0?'good':p.pm<0?'bad':''}">${sg(p.pm).replace('.0','')}</td></tr>`).join('')+
+    `<tr class="tot"><td>Team</td><td></td><td class="big">${T.totals.pts}</td><td>${T.totals.reb}</td><td>${T.totals.ast}</td><td>${T.totals.fg3m}-${T.totals.fg3a}</td><td>${T.totals.fgm}-${T.totals.fga}</td><td>${T.totals.ftm}-${T.totals.fta}</td><td>${T.totals.stl}</td><td>${T.totals.blk}</td><td>${T.totals.tov}</td><td></td></tr></table></div>`;}
+  return h;
+}
+function formTable(tm,f){
+  if(!f) return '';
+  const s=f.summary, r=x=>`${x.w}-${x.l}${x.p?'-'+x.p:''}`;
+  let h=`<h3>${tm} · ${s.w}-${s.l} (home ${s.home.w}-${s.home.l}, away ${s.away.w}-${s.away.l})</h3>
+   <div class="note" style="margin-bottom:6px">${f1(s.ppg)} scored / ${f1(s.opp_ppg)} allowed · ATS ${r(s.ats)} · O/U ${r(s.ou)} · last 10: ${s.last10.w}-${s.last10.l}, net ${sg(s.last10.net)}, ATS ${r(s.last10.ats)}</div>
+   <table class="box"><tr><th>Date</th><th>Opp</th><th>Score</th><th>Line</th><th>ATS</th><th>Total</th><th>O/U</th></tr>`;
+  for(const g of f.games) h+=`<tr><td>${g.date.slice(5)}</td><td>${g.home?'vs':'@'} ${g.opp}</td><td class="${g.res==='W'?'good':'bad'}">${g.res} ${g.pts}-${g.opp_pts}</td><td>${g.line==null?'—':sg(g.line)}</td><td class="${g.ats==='W'?'good':g.ats==='L'?'bad':''}">${g.ats||'—'}</td><td>${g.pts+g.opp_pts} / ${g.total_line==null?'—':f1(g.total_line)}</td><td>${g.ou||'—'}</td></tr>`;
+  return h+'</table>';
+}
+async function game(id,day){
+  app.innerHTML='Loading matchup…';
+  const d=await J('/api/game/'+id+(day?'?date='+day:''));
+  if(d.error){app.innerHTML=`<div class="card">${d.error}</div>`;return}
+  const g=d.game, H=g.home, A=g.away, hp=Math.round(100*(g.home_win_prob??0.5)), ap=100-hp;
+  const fin=g.status==='STATUS_FINAL', live=g.status&&!fin&&g.status!=='STATUS_SCHEDULED';
+  let h=`<div class="card"><a href="#/slate/${d.date}" class="muted">← ${d.date} slate</a>
+   <h2 style="margin-top:6px">${g.away_name} at ${g.home_name}</h2>
+   <div class="muted">${new Date(g.tip_utc).toLocaleString([], {weekday:'long',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}${g.neutral?' · neutral site':''}${fin?` · <b>FINAL ${A} ${g.away_pts} – ${g.home_pts} ${H}</b>`:live?` · LIVE ${A} ${g.away_pts} – ${g.home_pts} ${H}`:''}</div>
+   <div class="hero"><div><div class="tm">${A}</div><div class="pts">${f1(g.pred_away)}</div></div><div class="muted">at</div><div><div class="tm">${H}</div><div class="pts">${f1(g.pred_home)}</div></div></div>
+   <div class="probbar"><i style="width:${ap}%;background:#3b5b8c">${A} ${ap}%</i><i style="width:${hp}%;background:#8c5b3b;text-align:right">${hp}% ${H}</i></div>
+   <div class="note" style="text-align:center">Win probability from the projected margin and its out-of-sample spread (sd ≈ 13.4 pts).</div></div>`;
+  // 01 the number
+  const hist=g.edge_hist?`edges this size went ${pct(g.edge_hist.hit)} ATS out of sample (n=${g.edge_hist.n})`:'';
+  h+=sec('The number','model vs market',`<table><tr><th></th><th>Model</th><th>Market</th><th>Edge</th><th>Lean</th></tr>
+   <tr><td>Spread (${H})</td><td>${sg(g.fair_spread_home)}</td><td>${g.spread_home==null?'—':sg(g.spread_home)}</td><td class="${g.pick_flag?'acc':''}">${sg(g.edge)}</td><td>${g.pick_side?`<span class="pill ${g.pick_flag?'flag':''}">${g.pick_side} ${sg(g.pick_line)}</span>`:'—'}</td></tr>
+   <tr><td>Total</td><td>${f1(g.pred_total)}</td><td>${f1(g.total_line)}</td><td class="${g.total_flag?'acc':''}">${sg(g.t_edge)}</td><td>${g.pick_total?`<span class="pill ${g.total_flag?'flag':''}">${g.pick_total}</span>`:'—'}</td></tr>
+   ${g.ml_home!=null?`<tr><td>Moneyline</td><td>${H} ${hp}%</td><td>${A} ${g.ml_away>0?'+':''}${g.ml_away} / ${H} ${g.ml_home>0?'+':''}${g.ml_home}</td><td></td><td></td></tr>`:''}</table>
+   <p class="note">${g.n_books?g.n_books+' books, median line. ':'No market line yet. '}${hist?hist+'. ':''}Break-even at −110 is 52.4%; the backtest says the market has been the better number, so leans are research.</p>`);
+  // 02 lineups
+  const lu=(side,tm)=>{const l=(g.lineups||{})[side]||{}; const src=l.source==='official'?'<span class="good">official starters</span>':l.source==='depth'?'projected (ESPN depth chart)':'not posted yet';
+    return `<div><h3>${tm} · ${src}${l.posted?' · active list posted':''}</h3>${(l.starters||[]).length?'<ol style="margin:0;padding-left:18px">'+l.starters.map(s=>`<li>${s.name} <span class="muted">${s.role}</span></li>`).join('')+'</ol>':'<div class="muted">—</div>'}</div>`;};
+  h+=sec('Lineups','ESPN active lists + starters, checked every 10 min in the 90 min before tip',`<div class="grid">${lu('away',A)}${lu('home',H)}</div>
+   <p class="note">Once ESPN posts tonight's active list, anyone not on it is out of the projection and anyone dressed counts as playing; a starter back from injury is added to the rotation. Starters get starter minutes in the box score below.</p>`);
+  // 03 margin
+  h+=sec('Where the margin comes from','points toward '+H,compBars(g.components));
+  // 04 units
+  h+=sec('Position vs position','guards · wings · bigs',`<table><tr><th>Unit</th><th>${A} proj pts/100</th><th>${H} proj pts/100</th><th>${A} talent</th><th>${H} talent</th></tr>`+
+     Object.entries(g.units).map(([r,u])=>`<tr><td>${R3[r]}</td><td class="${u.away>u.home?'good':''}">${f1(u.away)}</td><td class="${u.home>u.away?'good':''}">${f1(u.home)}</td><td>${sg(u.talent_away)}</td><td>${sg(u.talent_home)}</td></tr>`).join('')+
+     `</table><p class="note">Points per 100 each unit is projected to score against the other team's same unit. Talent = the available players' minutes-weighted impact vs league. Squad talent: ${A} ${sg(g.talent.away)} (injuries ${sg(g.talent.inj_away)}), ${H} ${sg(g.talent.home)} (injuries ${sg(g.talent.inj_home)}).</p>`);
+  // 05 style
   const pf=g.cards.home.profile, pa=g.cards.away.profile;
-  const st=[['eFG%','efg','defg',1],['TOV%','tov','dtov',-1],['OREB%','orb','dorb',1],['FT rate','ftr','dftr',1],['3PA rate','par3','dpar3',0]];
-  h+=`<div class="card"><h3>Playing style (offense vs the defense it faces)</h3><table><tr><th></th><th>${g.away} off</th><th>${g.home} def allows</th><th>${g.home} off</th><th>${g.away} def allows</th></tr>`+
-     st.map(([n,o,d])=>`<tr><td>${n}</td><td>${pct(pa[o])}</td><td>${pct(pf[d])}</td><td>${pct(pf[o])}</td><td>${pct(pa[d])}</td></tr>`).join('')+
-     `<tr><td>Pace</td><td>${f1(pa.pace)}</td><td></td><td>${f1(pf.pace)}</td><td></td></tr><tr><td>Adj ORtg / DRtg</td><td>${f1(pa.ortg)} / ${f1(pa.drtg)}</td><td></td><td>${f1(pf.ortg)} / ${f1(pf.drtg)}</td><td></td></tr></table></div>`;
-  const ros=(c,inj)=>`<table><tr><th>Player</th><th>Unit</th><th>Exp min</th><th>Rating</th><th>Status</th></tr>`+c.players.map(p=>`<tr><td>${p.name}</td><td>${p.role}</td><td>${f1(p.exp_min)}</td><td>${f1(p.rating)}</td><td class="${p.p_play<1?'bad':''}">${p.p_play<1?(p.p_play==0?'OUT':Math.round(p.p_play*100)+'%'):''}</td></tr>`).join('')+'</table>'+
-     (inj.length?'<h3>Injury report</h3>'+inj.map(i=>`<div class="note"><b>${i.name}</b> — ${i.status}: ${i.detail||''}</div>`).join(''):'');
-  h+=`<div class="grid"><div class="card"><h3>${g.away_name}</h3>${ros(g.cards.away,g.injuries.away)}</div><div class="card"><h3>${g.home_name}</h3>${ros(g.cards.home,g.injuries.home)}</div></div>`;
+  const st=[['eFG%','efg','defg'],['TOV%','tov','dtov'],['OREB%','orb','dorb'],['FT rate','ftr','dftr'],['3PA rate','par3','dpar3']];
+  h+=sec('Playing style','four factors: offense vs what the defense allows',`<table><tr><th></th><th>${A} off</th><th>${H} def allows</th><th>${H} off</th><th>${A} def allows</th></tr>`+
+     st.map(([n,o,dd])=>`<tr><td>${n}</td><td>${pct(pa[o])}</td><td>${pct(pf[dd])}</td><td>${pct(pf[o])}</td><td>${pct(pa[dd])}</td></tr>`).join('')+
+     `<tr><td>Pace</td><td>${f1(pa.pace)}</td><td></td><td>${f1(pf.pace)}</td><td></td></tr><tr><td>Adj ORtg / DRtg</td><td>${f1(pa.ortg)} / ${f1(pa.drtg)}</td><td></td><td>${f1(pf.ortg)} / ${f1(pf.drtg)}</td><td></td></tr></table>
+     <p class="note">Rest: ${A} ${g.context.rest_away}d${g.context.b2b_away?' (back-to-back)':''} · ${H} ${g.context.rest_home}d${g.context.b2b_home?' (back-to-back)':''} · projected pace ${f1(g.context.pace)}</p>`);
+  // 06 projected box
+  h+=sec('Projected box score','expected stat lines · available players',g.box&&!g.box.error?`<div class="grid1">${projBox(g.away_name,g.box.away)}${projBox(g.home_name,g.box.home)}</div>
+     <p class="note">Minutes: expected minutes × chance of playing, re-spread to 240 (starters first). Rates: each player's last 25 games, recent-weighted, shrunk toward his unit's average. Points are scaled so each team adds up to the projected score above, and volume stats to the projected pace: one game, one number. A Questionable player shows his expected value (e.g. 60% of his line).</p>`:'<div class="muted">No projection.</div>');
+  // 07 actual box (final) / last meeting
+  if(d.final_box) h+=sec('Box score','final',realBox(d.final_box));
+  // 08 form
+  h+=sec('Recent form','last 10 · ATS and O/U vs the closing consensus',`<div class="grid">${'<div>'+formTable(A,d.form&&d.form.away)+'</div><div>'+formTable(H,d.form&&d.form.home)+'</div>'}</div>`);
+  // 09 h2h
+  const hh=(d.h2h||[]).map(m=>{const mg=m.home_pts-m.away_pts, c=m.spread_home==null?null:mg+m.spread_home;
+     return `<tr><td>${m.date}</td><td>${m.away} @ ${m.home}</td><td>${m.away_pts}-${m.home_pts}</td><td>${m.spread_home==null?'—':m.home+' '+sg(m.spread_home)}</td><td>${c==null?'—':c>0?m.home+' covered':c<0?m.away+' covered':'push'}</td><td>${m.away_pts+m.home_pts} / ${f1(m.total_line)}</td></tr>`}).join('');
+  h+=sec('Head to head','last meetings',hh?`<table><tr><th>Date</th><th>Game</th><th>Score</th><th>Line</th><th>ATS</th><th>Total / line</th></tr>${hh}</table>`:'<div class="muted">No meetings in the data.</div>');
+  if(d.last_meeting_box) h+=sec('Last meeting box score',d.last_meeting_box.date,realBox(d.last_meeting_box));
+  // 10 rotations + injuries
+  const ros=(c,inj)=>`<table><tr><th>Player</th><th>Unit</th><th>Exp min</th><th>Rating</th><th>Status</th></tr>`+c.players.map(p=>`<tr><td>${p.name}${p.starter?' <span class="pill s-p">S</span>':''}</td><td>${p.role}</td><td>${f1(p.exp_min)}</td><td>${f1(p.rating)}</td><td>${statusTag(p)}</td></tr>`).join('')+'</table>'+
+     (inj.length?'<h3>Injury report</h3>'+inj.map(i=>`<div class="note"><b>${i.name}</b> (${i.status}${i.p_play>0&&i.p_play<1?', '+Math.round(i.p_play*100)+'% to play':''}) ${i.detail||''}</div>`).join(''):'');
+  h+=sec('Rotations & injuries','rating = impact per 36 vs league',`<div class="grid"><div><h3>${g.away_name}</h3>${ros(g.cards.away,g.injuries.away)}</div><div><h3>${g.home_name}</h3>${ros(g.cards.home,g.injuries.home)}</div></div>`);
+  h+=`<p class="note" style="text-align:center">Every number on this page comes from the same projection as the slate. Model output for research, not betting advice.</p>`;
   app.innerHTML=h;
+  let n=0; app.querySelectorAll('.sec').forEach(c=>{n++; const hd=c.querySelector('.sh'); hd.insertAdjacentHTML('afterbegin',`<span class="acc">${String(n).padStart(2,'0')} /</span> `); hd.onclick=()=>c.classList.toggle('closed');});
 }
 async function teams(){
   const d=await J('/api/teams');

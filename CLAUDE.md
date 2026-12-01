@@ -47,6 +47,23 @@ Plus opponent-adjusted ratings, rest, back-to-backs, home court. A ridge fit tur
 (each already in points) into margin and total; `Engine.components` shows where the margin
 comes from. Constants carry inline reasons; keep the reason next to the number when tuning.
 
+## Matchup page, lineups, projected box score
+
+- `#/game/<id>/<date>` reads `GET /api/game/<id>`: the board row (one game, one number) plus
+  `nba/boxscore.py` history blocks (last-10 form with ATS/O-U, head-to-head, actual box of a
+  stored final and of the last meeting).
+- **Projected box** (`boxscore.project_team`, built inside `build_board`): expected minutes x
+  P(plays) re-spread to 240 (starters-first when the rotation is over-full, `TOP_DOWN`), per-minute
+  rates from the last 25 games shrunk to the league rate, points scaled to the board's team score,
+  volume stats to the projected pace.
+- **Lineups** (`nba/lineups.py`): ESPN's per-game competitor roster becomes the ACTIVE list
+  ~30-60 min before tip (entries get didNotPlay/starter flags) and flags the five starters at tip;
+  before that the team depth chart's rank-1 healthy players are the projected five. `slate.availability`
+  uses the active list over the injury report (not listed = 0, dressed = 1, returning starter added).
+  The scheduler runs a free `lineups` refresh every `LINEUP_REFRESH_MIN` (10) inside 90 min of a tip.
+  Starters change availability (which the backtest models: who actually played) and box minutes
+  (`STARTER_MIN`); they do not add a new model feature.
+
 ## Spread convention (do not get this wrong)
 
 `spread_home` = the HOME team's own line, **negative = home favored** (ESPN and Odds API

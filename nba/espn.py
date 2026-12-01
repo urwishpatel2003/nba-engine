@@ -210,6 +210,7 @@ def scoreboard(day: date | str) -> list[dict]:
                     "period": e["status"].get("period", 4),
                     "season_type": (e.get("season") or {}).get("type"),
                     "home": h["team"]["abbreviation"], "away": a["team"]["abbreviation"],
+                    "home_tid": str(h["team"].get("id", "")), "away_tid": str(a["team"].get("id", "")),
                     "home_name": h["team"].get("displayName"), "away_name": a["team"].get("displayName"),
                     "neutral": bool(c.get("neutralSite")),
                     "home_pts": h.get("score"), "away_pts": a.get("score")})

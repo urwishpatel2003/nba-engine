@@ -32,6 +32,9 @@ from nba.teams import TEAMS
 
 MIN_EDGE_SPREAD = 4.0
 MIN_EDGE_TOTAL = 7.0
+RETURN_MIN = 8.0       # a returning player must have been a real rotation piece (exp. minutes)
+RETURN_P = 0.75        # depth-chart starter back from injury, no status listed: likely, not sure
+MARGIN_SD = 13.4       # sd of actual - predicted margin out of sample (MAE 10.7 x 1.25)
 STATUS_P = {"out": 0.0, "suspended": 0.0, "doubtful": 0.25, "questionable": 0.6,
             "day-to-day": 0.6, "probable": 0.95}
 
@@ -46,35 +49,68 @@ def play_prob(status: str, detail: str = "") -> float:
     return STATUS_P.get(s, 1.0)
 
 
-def availability(L, team: str, day, inj: pd.DataFrame) -> tuple[dict, list]:
+def availability(L, team: str, day, inj: pd.DataFrame, lu: dict | None = None) -> tuple[dict, list]:
+    """P(plays) for the team's rotation. Order of evidence: the game's ACTIVE list once ESPN
+    posts it (~30-60 min before tip; not on it = inactive, on it = dressed), else the injury
+    report. A projected starter (active list or depth chart) who is not in the recent rotation
+    (back from injury) is added: P=1 when dressed, else his injury-report P, else RETURN_P."""
     rot = L.rotation(team, day)
     probs = {p: 1.0 for p in rot}
     notes = []
     ti = inj[inj.team == team] if len(inj) else inj
+    inj_p = {}
     for r in ti.itertuples(index=False):
         p = play_prob(r.status, r.detail)
         pid = str(r.player_id)
+        inj_p[pid] = p
         if pid in probs:
             probs[pid] = p
         notes.append({"player_id": pid, "name": r.name, "status": r.status, "p_play": p,
                       "detail": r.detail, "exp_min": round(L.p_min.get(pid, 0.0), 1),
                       "rating": round(L.rating(pid), 1) if pid in L.p_w else None})
+    lu = lu or {}
+    known = lambda pid: pid in L.p_last and L.p_min.get(pid, 0) >= RETURN_MIN
+    if lu.get("posted"):
+        active = set(lu.get("active", []))
+        for pid in list(probs):
+            if pid not in active:
+                if probs[pid] > 0:
+                    notes.append({"player_id": pid, "name": L.p_name.get(pid, pid), "status": "Inactive",
+                                  "p_play": 0.0, "detail": "not on tonight's active list",
+                                  "exp_min": round(L.p_min.get(pid, 0.0), 1), "rating": round(L.rating(pid), 1)})
+                probs[pid] = 0.0
+            elif probs[pid] > 0:
+                probs[pid] = 1.0                       # dressed: questionable/probable resolved
+        for pid in active - set(probs):
+            if known(pid) and inj_p.get(pid, 1.0) > 0:
+                probs[pid] = 1.0
+    for pid in lu.get("starters", []):
+        if pid not in probs and known(pid):
+            probs[pid] = 1.0 if lu.get("posted") else inj_p.get(pid, RETURN_P)
     return probs, notes
 
 
-def team_card(L, team: str, probs: dict) -> dict:
+def _lineup_view(L, lu: dict) -> dict:
+    return {"posted": bool(lu.get("posted")), "source": lu.get("starters_src"),
+            "starters": [{"player_id": p, "name": L.p_name.get(p, p), "role": L.role(p) if p in L.p_w else ""}
+                         for p in lu.get("starters", [])]}
+
+
+def team_card(L, team: str, probs: dict, starters=None) -> dict:
     """Players (rotation) and unit/style profile for the matchup page."""
     lg = L.lg
+    st = set(starters or [])
     players = sorted(({"name": L.p_name.get(p, p), "role": L.role(p), "pos": L.p_pos.get(p, ""),
                        "exp_min": round(L.p_min.get(p, 0.0), 1), "rating": round(L.rating(p), 1),
-                       "p_play": probs.get(p, 1.0)} for p in probs), key=lambda x: -x["exp_min"])
+                       "p_play": probs.get(p, 1.0), "starter": p in st} for p in probs),
+                     key=lambda x: (not x["starter"], -x["exp_min"]))
     t = L.team[team]
     prof = {k: round(float(L.tget(team, k)), 4) for k in
             ("efg", "tov", "orb", "ftr", "par3", "defg", "dtov", "dorb", "dftr", "dpar3", "pace", "ortg", "drtg")}
     for r in ROLES:
         prof[f"off_{r}"] = round(float(L.tget(team, f"off_{r}")), 1)
         prof[f"def_{r}"] = round(float(L.tget(team, f"def_{r}")), 1)
-    return {"team": team, "name": TEAMS.get(team, team), "players": players[:12], "profile": prof}
+    return {"team": team, "name": TEAMS.get(team, team), "players": players[:15], "profile": prof}
 
 
 def _hit_rate(table: list, edge: float):
@@ -85,16 +121,20 @@ def _hit_rate(table: list, edge: float):
     return best
 
 
-def build_board(day, L, eng, sched: list[dict], inj: pd.DataFrame, odds: dict, backtest: dict | None) -> dict:
+def build_board(day, L, eng, sched: list[dict], inj: pd.DataFrame, odds: dict, backtest: dict | None,
+                lineups: dict | None = None) -> dict:
     from nba.odds import lookup
+    from nba.boxscore import project_team
+    from math import erf, sqrt
     day = pd.Timestamp(day).strftime("%Y-%m-%d")
     games = []
     for g in sched:
         H, A = g["home"], g["away"]
         if H not in TEAMS or A not in TEAMS:
             continue
-        ph, nh = availability(L, H, day, inj)
-        pa, na = availability(L, A, day, inj)
+        lu = (lineups or {}).get(str(g["game_id"]), {})
+        ph, nh = availability(L, H, day, inj, lu.get(H))
+        pa, na = availability(L, A, day, inj, lu.get(A))
         meta = {"game_id": g["game_id"], "date": day, "season": season_of(day), "home": H, "away": A,
                 "neutral": int(bool(g.get("neutral")))}
         f = L.snapshot(meta, ph, pa)
@@ -120,7 +160,16 @@ def build_board(day, L, eng, sched: list[dict], inj: pd.DataFrame, odds: dict, b
                "context": {"rest_home": f["rest_h"], "rest_away": f["rest_a"], "b2b_home": f["b2b_h"],
                            "b2b_away": f["b2b_a"], "pace": round(f["pace"], 1)},
                "injuries": {"home": nh, "away": na},
-               "cards": {"home": team_card(L, H, ph), "away": team_card(L, A, pa)}}
+               "home_win_prob": round(0.5 * (1 + erf(pm / (MARGIN_SD * sqrt(2)))), 3),
+               "lineups": {s_: _lineup_view(L, (lu.get(t) or {})) for s_, t in (("home", H), ("away", A))},
+               "cards": {"home": team_card(L, H, ph, (lu.get(H) or {}).get("starters")),
+                         "away": team_card(L, A, pa, (lu.get(A) or {}).get("starters"))}}
+        try:
+            st_h, st_a = (lu.get(H) or {}).get("starters", []), (lu.get(A) or {}).get("starters", [])
+            row["box"] = {"home": project_team(L, H, ph, (pt + pm) / 2, f["pace"], day, st_h),
+                          "away": project_team(L, A, pa, (pt - pm) / 2, f["pace"], day, st_a)}
+        except Exception as e:
+            row["box"] = {"error": str(e)}
         if sp is not None:
             edge = pm - (-sp)
             side = H if edge > 0 else A

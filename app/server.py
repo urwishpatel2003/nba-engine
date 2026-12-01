@@ -19,6 +19,8 @@ Scheduler (in-process thread, one gunicorn worker):
   REFRESH_DAILY=1 (default)   full refresh at REFRESH_HOUR ET (default 9)
   ODDS_REFRESH_MIN=120        light refresh (odds + injuries + boards) every N minutes
                               between 10:00 and 23:00 ET; 0 disables. Each costs 3 Odds-API credits.
+  LINEUP_REFRESH_MIN=10       inside 90 min of a tip: injuries + ESPN active lists / starters +
+                              boards, no odds call (free); 0 disables.
 """
 from __future__ import annotations
 
@@ -67,6 +69,35 @@ def slate():
         except Exception as e:
             return jsonify({"date": day, "games": [], "error": f"no board yet: {e}"})
     return jsonify(b or {"date": day, "games": []})
+
+
+@app.get("/api/game/<game_id>")
+def game(game_id):
+    """Matchup page: the board's row for the game (projection, market, units, style, rotations,
+    lineups, projected box) + recent form, head-to-head and the actual box score once final."""
+    from nba import boxscore
+    day = request.args.get("date")
+    days = [day] if day else []
+    t = pipeline.today_et()
+    days += [d.strftime("%Y-%m-%d") for d in (t, t + pd.Timedelta(days=1), t - pd.Timedelta(days=1))]
+    row, bday = None, None
+    for d in days:
+        b = load_board(d)
+        row = next((g for g in (b or {}).get("games", []) if str(g["game_id"]) == str(game_id)), None)
+        if row:
+            bday = d
+            break
+    if row is None:
+        return jsonify({"error": "game not on a stored board (boards cover yesterday, today, tomorrow)"}), 404
+    out = {"game": row, "date": bday}
+    try:
+        out["form"] = {s: boxscore.recent_form(row[s], bday) for s in ("home", "away")}
+        out["h2h"] = boxscore.head_to_head(row["home"], row["away"], bday)
+        out["final_box"] = boxscore.final_box(game_id)
+        out["last_meeting_box"] = boxscore.final_box(out["h2h"][0]["game_id"]) if out["h2h"] else None
+    except Exception as e:
+        out["history_error"] = str(e)
+    return jsonify(out)
 
 
 @app.get("/api/teams")
@@ -121,15 +152,31 @@ def refresh_status():
 
 
 # ──── scheduler ──────────────────────────────────────────────────────
+def _tip_window(now) -> bool:
+    """True when a game on today's board tips within the next 90 minutes (or tipped < 10 min
+    ago): that is when ESPN posts active lists and starters."""
+    b = load_board(pipeline.today_et())
+    for g in (b or {}).get("games", []):
+        t = pd.Timestamp(g.get("tip_utc")) if g.get("tip_utc") else None
+        if t is None or g.get("status") == "STATUS_FINAL":
+            continue
+        mins = (t - now.tz_convert("UTC")).total_seconds() / 60
+        if -10 <= mins <= 90:
+            return True
+    return False
+
+
 def _scheduler():
     hour = int(os.environ.get("REFRESH_HOUR", "9"))
     every = int(os.environ.get("ODDS_REFRESH_MIN", "120"))
     daily = os.environ.get("REFRESH_DAILY", "1") == "1"
     last_full_day, last_light = None, 0.0
     time.sleep(20)
+    lineup_every = int(os.environ.get("LINEUP_REFRESH_MIN", "10"))
+    last_lineup = 0.0
     if daily and not (PROC / "state.pkl").exists():
         pipeline.run("full")
-        last_full_day = pipeline.today_et().date()
+        last_full_day, last_light = pipeline.today_et().date(), time.time()
     while True:
         now = pd.Timestamp.now(tz=TZ)
         try:
@@ -138,7 +185,10 @@ def _scheduler():
                 last_full_day, last_light = now.date(), time.time()
             elif every > 0 and 10 <= now.hour < 23 and time.time() - last_light >= every * 60:
                 pipeline.run("light")
-                last_light = time.time()
+                last_light = last_lineup = time.time()
+            elif lineup_every > 0 and time.time() - last_lineup >= lineup_every * 60 and _tip_window(now):
+                pipeline.run("lineups")
+                last_lineup = time.time()
         except Exception as e:
             pipeline.log(f"scheduler error: {e}")
         time.sleep(60)
