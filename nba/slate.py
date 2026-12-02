@@ -137,6 +137,16 @@ def build_board(day, L, eng, sched: list[dict], inj: pd.DataFrame, odds: dict, b
     from nba.boxscore import project_team
     from math import erf, sqrt
     day = pd.Timestamp(day).strftime("%Y-%m-%d")
+    net = {t: float(L.tget(t, "ortg") - L.tget(t, "drtg")) for t in TEAMS if t in L.team}
+    rank = {t: i + 1 for i, t in enumerate(sorted(net, key=lambda t: -net[t]))}
+
+    def tinfo(t, g, side):
+        return {"logo": g.get(f"{side}_logo") or f"https://a.espncdn.com/i/teamlogos/nba/500/{t.lower()}.png",
+                "color": ("#" + g[f"{side}_color"]) if g.get(f"{side}_color") else None,
+                "record": g.get(f"{side}_rec"),
+                "net": round(net.get(t, 0.0), 1), "net_rank": rank.get(t),
+                "ortg": round(float(L.tget(t, "ortg")), 1), "drtg": round(float(L.tget(t, "drtg")), 1)}
+
     games = []
     for g in sched:
         H, A = g["home"], g["away"]
@@ -157,6 +167,7 @@ def build_board(day, L, eng, sched: list[dict], inj: pd.DataFrame, odds: dict, b
         sp, tl = mk.get("spread_home"), mk.get("total_line")
         row = {**{k: g.get(k) for k in ("game_id", "tip_utc", "status", "home_pts", "away_pts", "period")},
                "home": H, "away": A, "home_name": TEAMS[H], "away_name": TEAMS[A], "neutral": meta["neutral"],
+               "teams": {"home": tinfo(H, g, "home"), "away": tinfo(A, g, "away")},
                "pred_margin": round(pm, 1), "pred_total": round(pt, 1),
                "pred_home": round((pt + pm) / 2, 1), "pred_away": round((pt - pm) / 2, 1),
                "fair_spread_home": round(-pm, 1),

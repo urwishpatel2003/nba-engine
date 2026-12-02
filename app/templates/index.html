@@ -22,7 +22,21 @@ a.g{color:var(--text);text-decoration:none}a.g:hover{color:var(--blue)}
 input,button,select{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:5px 9px}
 button{cursor:pointer}h2{font-size:16px;margin:4px 0 10px}h3{font-size:14px;margin:10px 0 6px;color:var(--muted)}
 .scroll{overflow-x:auto}
-.sh{cursor:pointer}.sec.closed .sb{display:none}
+.sh{cursor:pointer}
+.sched{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:14px}
+.gcard{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;cursor:pointer;position:relative}
+.gcard:hover{border-color:var(--acc)}
+.gcard.top{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc) inset}
+.gc-badge{position:absolute;top:-9px;left:12px;background:var(--acc);color:#111;font-size:10.5px;font-weight:700;padding:2px 9px;border-radius:10px}
+.gc-tms{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:8px}
+.gc-tm{display:flex;flex-direction:column;align-items:center;gap:2px}.gc-tm img{width:44px;height:44px;object-fit:contain}
+.gc-ab{font-weight:700;font-size:14px}.gc-rec{font-size:11px;color:var(--muted)}.gc-rt{font-size:11px}
+.gc-sc{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums}
+.gc-mid{color:var(--muted);font-size:13px;text-align:center}
+.gc-prob{height:6px;border-radius:3px;overflow:hidden;display:flex;margin:10px 0 8px}
+.gc-row{display:flex;justify-content:space-between;gap:10px;font-size:12px;color:var(--muted);padding:2px 0}.gc-row b{color:var(--text);font-weight:600}
+.gc-edge{background:#2a1f12;border:1px solid #5a3d1c;border-radius:8px;padding:6px 10px;margin:6px 0 2px;font-size:12px;display:flex;justify-content:space-between}.gc-edge b{color:var(--acc)}
+.gc-final{font-size:12px;margin-top:6px;padding-top:6px;border-top:1px solid var(--line);color:var(--muted)}.sec.closed .sb{display:none}
 .hero{display:flex;justify-content:center;align-items:center;gap:40px;margin:14px 0}.hero .tm{font-size:15px;color:var(--muted);text-align:center}.hero .pts{font-size:40px;font-weight:700;text-align:center}
 .probbar{display:flex;height:24px;border-radius:6px;overflow:hidden;font-size:12px;font-weight:600;margin:6px 0}.probbar i{display:block;font-style:normal;padding:3px 8px;white-space:nowrap}
 table.box td,table.box th{padding:4px 6px;font-size:13px}table.box tr.st td:first-child{font-weight:600}table.box tr.tot td{border-top:2px solid var(--line);font-weight:600}
@@ -51,6 +65,46 @@ async function route(){
 }
 window.onhashchange=route;
 
+// team colours are brand hexes for white backgrounds; lift the dark ones so they read on this theme
+function vivid(hex){
+  const m=/^#?([0-9a-f]{6})$/i.exec(hex||''); if(!m) return '#58a6ff';
+  let [r,g,b]=[0,2,4].map(i=>parseInt(m[1].slice(i,i+2),16));
+  const lum=(0.2126*r+0.7152*g+0.0722*b)/255;
+  if(lum>=0.28) return '#'+m[1];
+  const k=Math.min(0.6,(0.28-lum)*2.2); [r,g,b]=[r,g,b].map(v=>Math.round(v+(255-v)*k));
+  return '#'+[r,g,b].map(v=>v.toString(16).padStart(2,'0')).join('');
+}
+const logo=t=>`https://a.espncdn.com/i/teamlogos/nba/500/${t.toLowerCase()}.png`;
+function gameCard(g,b){
+  const T=g.teams||{home:{},away:{}}, th=T.home||{}, ta=T.away||{};
+  const hp=Math.round(100*(g.home_win_prob??0.5)), ap=100-hp;
+  const fin=g.status==='STATUS_FINAL', live=g.status&&!fin&&g.status!=='STATUS_SCHEDULED';
+  const fav=g.pred_margin>=0?g.home:g.away;
+  const mkt=g.spread_home==null?'—':(Math.abs(g.spread_home)<0.05?'PK':(g.spread_home<0?`${g.home} ${g.spread_home}`:`${g.away} -${g.spread_home}`));
+  const tm=(t,i,sc,side)=>`<div class="gc-tm"><img src="${i.logo||logo(t)}" onerror="this.style.visibility='hidden'"><div class="gc-ab">${t}</div>
+     <div class="gc-rec">${i.record||''}</div><div class="gc-sc">${f1(sc)}</div>
+     <div class="gc-rt" title="opponent-adjusted net rating per 100 possessions (rank of 30)">Net ${sg(i.net)}${i.net_rank?` <span class="muted">#${i.net_rank}</span>`:''}</div></div>`;
+  const l=g.lineups||{}, lst=x=>x&&x.source==='official'?'starters in':x&&x.posted?'active list in':x&&x.source==='depth'?'projected':'pending';
+  const outs=side=>((g.injuries||{})[side]||[]).filter(i=>i.p_play===0&&i.exp_min>=15).map(i=>i.name.split(' ').slice(-1)[0]);
+  const oh=outs('home'), oa=outs('away');
+  let fr='';
+  if(fin||live){ const hw=g.home_pts>g.away_pts, mark=fin?((g.pred_margin>=0)===hw?' <span class="good">✓</span>':' <span class="bad">✗</span>'):'';
+    fr=`<div class="gc-final">${fin?'Final':'Live'}: ${g.away} ${g.away_pts} — ${g.home_pts} ${g.home}${mark}</div>`; }
+  return `<div class="gcard${g.pick_flag?' top':''}" onclick="location.hash='#/game/${g.game_id}/${b.date}'">
+    ${g.pick_flag?`<div class="gc-badge">Flag: ${g.pick_side} ${sg(g.pick_line)}</div>`:''}
+    <div class="gc-tms">${tm(g.away,ta,g.pred_away,'away')}<div class="gc-mid">@<div class="muted" style="font-size:11px;margin-top:4px">${tip(g.tip_utc)}</div></div>${tm(g.home,th,g.pred_home,'home')}</div>
+    <div class="gc-prob"><div style="width:${ap}%;background:${vivid(ta.color)}"></div><div style="width:${hp}%;background:${vivid(th.color)}"></div></div>
+    <div class="gc-row"><span>Win prob</span><b>${g.away} ${ap}% · ${g.home} ${hp}%</b></div>
+    <div class="gc-row"><span>Model line</span><b>${fav} -${Math.abs(g.pred_margin).toFixed(1)}</b></div>
+    <div class="gc-row"><span>Market${g.n_books?` · ${g.n_books} books`:''}</span><b>${mkt}</b></div>
+    ${g.edge!=null?`<div class="gc-edge"><span>Lean · edge</span><b>${g.pick_side} ${sg(g.pick_line)} · ${sg(g.edge)}</b></div>`:''}
+    <div class="gc-row"><span>Total · model / market</span><b>${f1(g.pred_total)} / ${f1(g.total_line)}${g.pick_total&&g.total_line!=null?` · ${g.pick_total}`:''}</b></div>
+    ${oh.length||oa.length?`<div class="gc-row"><span>⚕ Out</span><b style="text-align:right">${[[g.away,oa],[g.home,oh]].filter(x=>x[1].length).map(x=>x[0]+': '+x[1].join(', ')).join(' · ')}</b></div>`:''}
+    <div class="gc-row"><span>Lineups</span><b>${g.away} ${lst(l.away)} · ${g.home} ${lst(l.home)}</b></div>
+    ${fr}
+    <div class="gc-row" style="margin-top:6px"><span class="muted">${g.edge_hist?`edges this size: ${pct(g.edge_hist.hit)} ATS (n=${g.edge_hist.n})`:''}</span><span class="acc">details ›</span></div>
+  </div>`;
+}
 async function slate(day){
   day=day||todayET();
   app.innerHTML='Loading board…';
@@ -58,22 +112,19 @@ async function slate(day){
   $('#hdr').textContent=b.odds_fetched_at?('odds '+new Date(b.odds_fetched_at*1000).toLocaleTimeString()+(b.odds_remaining?' · '+b.odds_remaining+' credits left':'')):'no odds yet';
   let h=`<div class="card" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><h2 style="margin:0">Slate</h2>
    <input type="date" value="${day}" onchange="location.hash='#/slate/'+this.value">
-   <span class="note">Spread = home team's line (− = home favored). Edge = model margin − market margin. Flags at |edge| ≥ ${b.min_edge_spread} (spread) / ${b.min_edge_total} (total).</span></div>`;
+   <span class="note">Click a game for the full matchup. Flagged = |edge| ≥ ${b.min_edge_spread} pts. The market has been the better predictor in the backtest; leans are research.</span>
+   <a href="#" class="note" style="margin-left:auto" onclick="event.preventDefault();const t=document.getElementById('slTable');t.style.display=t.style.display==='none'?'':'none'">table view</a></div>`;
   if(!b.games||!b.games.length){app.innerHTML=h+`<div class="card muted">${b.error||'No games on this date.'}</div>`;return}
-  h+=`<div class="card scroll"><table><tr><th>Game</th><th>Tip</th><th>Model</th><th>Fair line</th><th>Market</th><th>Edge</th><th>Lean</th><th>Model total</th><th>Market</th><th>Edge</th><th>Lean</th><th>Edge history*</th><th></th></tr>`;
+  h+=`<div class="sched">${b.games.map(g=>gameCard(g,b)).join('')}</div>`;
+  h+=`<div id="slTable" style="display:none;margin-top:14px"><div class="card scroll"><table><tr><th>Game</th><th>Tip</th><th>Model</th><th>Fair line</th><th>Market</th><th>Edge</th><th>Lean</th><th>Model total</th><th>Market</th><th>Edge</th><th>Lean</th><th>Edge history*</th></tr>`;
   for(const g of b.games){
-    const final=g.status==='STATUS_FINAL';
-    h+=`<tr><td><a class="g" href="#/game/${g.game_id}/${b.date}">${g.away} @ ${g.home}</a>${final?` <span class="muted">${g.away_pts}-${g.home_pts} F</span>`:''}</td>
-     <td class="muted">${tip(g.tip_utc)}</td>
-     <td>${f1(g.pred_away)}-${f1(g.pred_home)}</td><td>${g.home} ${sg(g.fair_spread_home)}</td>
-     <td>${g.spread_home==null?'—':g.home+' '+sg(g.spread_home)}</td>
-     <td class="${Math.abs(g.edge||0)>=b.min_edge_spread?'acc':''}">${sg(g.edge)}</td>
-     <td>${g.pick_side?`<span class="pill ${g.pick_flag?'flag':''}">${g.pick_side} ${sg(g.pick_line)}</span>`:'—'}</td>
+    h+=`<tr><td><a class="g" href="#/game/${g.game_id}/${b.date}">${g.away} @ ${g.home}</a></td><td class="muted">${tip(g.tip_utc)}</td>
+     <td>${f1(g.pred_away)}-${f1(g.pred_home)}</td><td>${g.home} ${sg(g.fair_spread_home)}</td><td>${g.spread_home==null?'—':g.home+' '+sg(g.spread_home)}</td>
+     <td class="${Math.abs(g.edge||0)>=b.min_edge_spread?'acc':''}">${sg(g.edge)}</td><td>${g.pick_side?`<span class="pill ${g.pick_flag?'flag':''}">${g.pick_side} ${sg(g.pick_line)}</span>`:'—'}</td>
      <td>${f1(g.pred_total)}</td><td>${f1(g.total_line)}</td><td class="${Math.abs(g.t_edge||0)>=b.min_edge_total?'acc':''}">${sg(g.t_edge)}</td>
-     <td>${g.pick_total?`<span class="pill ${g.total_flag?'flag':''}">${g.pick_total}</span>`:'—'}</td>
-     <td class="muted">${g.edge_hist?`ATS ${pct(g.edge_hist.hit)} (n=${g.edge_hist.n})`:''}</td><td><a class="pill" href="#/game/${g.game_id}/${b.date}">Matchup →</a></td></tr>`;
+     <td>${g.pick_total?`<span class="pill ${g.total_flag?'flag':''}">${g.pick_total}</span>`:'—'}</td><td class="muted">${g.edge_hist?`ATS ${pct(g.edge_hist.hit)} (n=${g.edge_hist.n})`:''}</td></tr>`;
   }
-  h+=`</table><p class="note">* Out-of-sample hit rate of spread edges at least this big in the walk-forward backtest (2024-25 →). Break-even at −110 is 52.4%. The market has been the better predictor so far; treat leans as research, not bets.</p></div>`;
+  h+=`</table><p class="note">* Out-of-sample hit rate of spread edges at least this big in the walk-forward backtest. Break-even at −110 is 52.4%.</p></div></div>`;
   app.innerHTML=h;
 }
 
@@ -189,19 +240,7 @@ async function matchups(day){
   let h=`<div class="card" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><h2 style="margin:0">Matchups</h2>
    <input type="date" value="${day}" onchange="location.hash='#/matchups/'+this.value"><span class="note">Pick a game for the full breakdown: lineups, projected box score, form, head-to-head.</span></div>`;
   if(!b.games||!b.games.length){app.innerHTML=h+`<div class="card muted">${b.error||'No games on this date.'}</div>`;return}
-  h+='<div class="grid">';
-  for(const g of b.games){
-    const l=g.lineups||{}, ls=x=>x&&x.source==='official'?'<span class="good">starters in</span>':x&&x.posted?'active list in':x&&x.source==='depth'?'projected five':'lineup pending';
-    const fin=g.status==='STATUS_FINAL';
-    h+=`<a class="g card" style="display:block" href="#/game/${g.game_id}/${b.date}">
-     <div class="muted">${tip(g.tip_utc)}${fin?' · FINAL '+g.away_pts+'-'+g.home_pts:''}</div>
-     <div style="display:flex;justify-content:space-between;font-size:18px;margin:6px 0"><span>${g.away_name}</span><b>${f1(g.pred_away)}</b></div>
-     <div style="display:flex;justify-content:space-between;font-size:18px;margin:6px 0"><span>${g.home_name}</span><b>${f1(g.pred_home)}</b></div>
-     <div class="note">Model ${g.home} ${sg(g.fair_spread_home)} · market ${g.spread_home==null?'—':g.home+' '+sg(g.spread_home)} · total ${f1(g.pred_total)} / ${f1(g.total_line)} · ${g.home} win ${Math.round(100*(g.home_win_prob??.5))}%</div>
-     <div class="note">${g.away}: ${ls(l.away)} · ${g.home}: ${ls(l.home)}</div>
-     <div class="acc" style="margin-top:6px">Open matchup →</div></a>`;
-  }
-  app.innerHTML=h+'</div>';
+  app.innerHTML=h+`<div class="sched">${b.games.map(g=>gameCard(g,b)).join('')}</div>`;
 }
 async function teams(){
   const d=await J('/api/teams');

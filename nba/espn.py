@@ -211,6 +211,10 @@ def scoreboard(day: date | str) -> list[dict]:
                     "season_type": (e.get("season") or {}).get("type"),
                     "home": h["team"]["abbreviation"], "away": a["team"]["abbreviation"],
                     "home_tid": str(h["team"].get("id", "")), "away_tid": str(a["team"].get("id", "")),
+                    "home_logo": h["team"].get("logo"), "away_logo": a["team"].get("logo"),
+                    "home_color": h["team"].get("color"), "away_color": a["team"].get("color"),
+                    "home_rec": next((r.get("summary") for r in h.get("records", []) if r.get("type") in ("total", None)), None),
+                    "away_rec": next((r.get("summary") for r in a.get("records", []) if r.get("type") in ("total", None)), None),
                     "home_name": h["team"].get("displayName"), "away_name": a["team"].get("displayName"),
                     "neutral": bool(c.get("neutralSite")),
                     "home_pts": h.get("score"), "away_pts": a.get("score")})
