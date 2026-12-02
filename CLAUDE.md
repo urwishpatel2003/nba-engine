@@ -82,6 +82,20 @@ the ledger records the open line + lean at first sight and the best price on the
 `ledger.grade` reports CLV and units at the best price. The pre-tip lineup refresh pulls odds when
 the cache is older than `ODDS_PRETIP_MIN` (30), so the frozen line is a real close.
 
+## Player props
+
+`nba/props_backtest.py` replays the projected box point-in-time over every stored game (EWMA
+minutes re-spread to 240, decayed per-minute rates shrunk to the league, points scaled to the
+market-implied team total) and writes `props_model.json`: MAE vs a season-to-date average, 2018-19
+on, 215,909 player-games: pts 4.53 vs 4.70, reb 1.91 vs 1.95, ast 1.30 vs 1.34, threes 0.870 vs
+0.872. It also fits the error spread `sd = a * mean^k` per stat. `nba/props.py` pulls Odds API
+event props (points/rebounds/assists/threes), takes the consensus line and the median vig-free
+P(over), prices the board's projected box (Normal for points, negative binomial for counts) and
+flags `edge = model P - book P >= MIN_EDGE` (0.10). Rows freeze at tip into `props_ledger.parquet`
+and are graded on the box score (DNP = void, units at the best price). There are no historical
+prop lines, so the live ledger is the only test of edge. Cost: ~4 credits per game per pull;
+`PROPS_REFRESH_MIN` (default 240, 0 = off) between 10:00 and 22:00 ET.
+
 ## Matchup page, lineups, projected box score
 
 - `#/game/<id>/<date>` reads `GET /api/game/<id>`: the board row (one game, one number) plus
@@ -122,7 +136,7 @@ then quote those seasons — any new feature must improve the walk-forward numbe
 - **ESPN projection providers** (accuscore, betegy, numberfire) appear next to sportsbooks in
   odds lists; `MODEL_PROVIDERS` excludes them from the market median.
 - **All-Star / exhibition games** are dropped (`nba.teams.is_nba`).
-- **Odds API credits**: each light refresh = 1 call x 3 markets = 3 credits.
+- **Odds API credits**: each light refresh = 1 call x 3 markets = 3 credits; props ~4 per game per pull.
 
 ## Hosting (Railway)
 
@@ -132,4 +146,4 @@ volume the scheduler runs a full refresh ~20 s after boot (builds state, ~1-2 mi
 
 Env vars: `ODDS_API_KEY`, `REFRESH_TOKEN` (guards `POST /api/refresh`), optional
 `REFRESH_HOUR` (ET, default 9), `ODDS_REFRESH_MIN` (default 120, 0 = off), `REFRESH_DAILY`
-(default 1), `DATA_DIR` (default `<repo>/data`).
+(default 1), `PROPS_REFRESH_MIN` (default 240, 0 = props off), `DATA_DIR` (default `<repo>/data`).

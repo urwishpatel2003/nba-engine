@@ -25,6 +25,7 @@ Scheduler (in-process thread, one gunicorn worker):
 """
 from __future__ import annotations
 
+import json
 import os
 import threading
 import time
@@ -101,6 +102,24 @@ def game(game_id):
     except Exception as e:
         out["history_error"] = str(e)
     return jsonify(out)
+
+
+@app.get("/api/props")
+def props_api():
+    from nba import props as props_mod
+    day = request.args.get("date") or pipeline.today_et().strftime("%Y-%m-%d")
+    d = props_mod.load(day) or {"date": day, "props": []}
+    try:
+        d["model"] = json.loads((PROC / "props_model.json").read_text())
+    except Exception:
+        d["model"] = None
+    return jsonify(d)
+
+
+@app.get("/api/props/record")
+def props_record():
+    from nba import props as props_mod
+    return jsonify(props_mod.grade())
 
 
 @app.get("/api/teams")

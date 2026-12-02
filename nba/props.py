@@ -1,0 +1,252 @@
+"""
+nba/props.py  —  player props: projected box score vs the books
+===============================================================
+Lines   The Odds API event endpoint, one request per game:
+        /v4/sports/basketball_nba/events/{id}/odds?markets=player_points,player_rebounds,
+        player_assists,player_threes&regions=us  ->  4 credits per game per pull. The events list
+        itself is free. Pulls are throttled by PROPS_REFRESH_MIN (default 240) in pipeline.
+Model   the board's projected box score (nba/boxscore.py, one game one number) gives the mean;
+        the spread is the out-of-sample error fit from nba/props_backtest.py (sd = a * mean^k per
+        stat, data/processed/props_model.json). Points: normal. Rebounds / assists / threes:
+        negative binomial with that variance (they are small counts).
+Book    per player-market: the consensus line (median across books), the vig-free over
+        probability from books on that line, and the best over / under price anywhere.
+Edge    model P(side) - book's vig-free P(side). The "best props" are the biggest edges above
+        MIN_EDGE. No historical prop lines exist to backtest against (the Odds API history is a
+        paid add-on), so every lined market is written to the props ledger before tip and graded
+        on the box score: the live record is the test.
+"""
+from __future__ import annotations
+
+import json
+import re
+import statistics
+import time
+import unicodedata
+
+import numpy as np
+import pandas as pd
+import requests
+from scipy.stats import nbinom, norm
+
+from nba.config import ODDS_API_KEY, PROC
+from nba.teams import NAME_TO_ABBR
+
+BASE = "https://api.the-odds-api.com/v4/sports/basketball_nba"
+MARKETS = {"player_points": "pts", "player_rebounds": "reb", "player_assists": "ast", "player_threes": "fg3m"}
+MIN_EDGE = 0.10          # 10 probability points over the vig-free book price; to be re-set from the live record
+CACHE = PROC / "props_cache.json"
+MODEL = PROC / "props_model.json"
+LEDGER = PROC / "props_ledger.parquet"
+_FALLBACK_SD = {"pts": (3.14, 0.27), "reb": (1.76, 0.25), "ast": (1.30, 0.35), "fg3m": (1.14, 0.40)}
+
+
+# ──── fetch ──────────────────────────────────────────────────────────
+def fetch(api_key: str | None = None, log=print) -> dict:
+    key = api_key or ODDS_API_KEY
+    if not key:
+        return {"error": "ODDS_API_KEY not set", "events": {}}
+    evs = requests.get(f"{BASE}/events", params={"apiKey": key}, timeout=25).json()
+    now = pd.Timestamp.now(tz="UTC")
+    out = {"fetched_at": time.time(), "events": {}, "remaining": None}
+    for ev in evs:
+        t = pd.Timestamp(ev["commence_time"])
+        if not (now - pd.Timedelta(minutes=5) <= t <= now + pd.Timedelta(hours=30)):
+            continue                                  # today's and tomorrow's games, not started
+        H, A = NAME_TO_ABBR.get(ev["home_team"]), NAME_TO_ABBR.get(ev["away_team"])
+        if not H or not A:
+            continue
+        try:
+            r = requests.get(f"{BASE}/events/{ev['id']}/odds", timeout=25, params={
+                "apiKey": key, "regions": "us", "markets": ",".join(MARKETS), "oddsFormat": "american"})
+            r.raise_for_status()
+            out["remaining"] = r.headers.get("x-requests-remaining")
+            out["events"][f"{H}|{A}"] = {"commence_time": ev["commence_time"], "markets": parse(r.json())}
+        except Exception as e:
+            log(f"props {A}@{H} failed: {e}")
+    CACHE.write_text(json.dumps(out))
+    return out
+
+
+def cached() -> dict:
+    try:
+        return json.loads(CACHE.read_text())
+    except Exception:
+        return {"events": {}}
+
+
+def _ip(price) -> float:
+    """American odds -> implied probability (with vig)."""
+    price = float(price)
+    return 100 / (price + 100) if price > 0 else -price / (-price + 100)
+
+
+def parse(ev: dict) -> list:
+    """-> [{player, stat, line, p_over_book, best_over, best_under, n_books}] (consensus line)."""
+    rows = {}
+    for bk in ev.get("bookmakers", []):
+        for m in bk.get("markets", []):
+            stat = MARKETS.get(m["key"])
+            if not stat:
+                continue
+            by = {}
+            for o in m.get("outcomes", []):
+                by.setdefault((o.get("description"), o.get("point")), {})[o["name"]] = o["price"]
+            for (player, pt), sides in by.items():
+                if player is None or pt is None or "Over" not in sides or "Under" not in sides:
+                    continue
+                rows.setdefault((player, stat), []).append(
+                    {"book": bk["title"], "line": float(pt), "over": sides["Over"], "under": sides["Under"]})
+    out = []
+    for (player, stat), qs in rows.items():
+        line = statistics.median([q["line"] for q in qs])
+        on = [q for q in qs if q["line"] == line] or qs
+        po = [(_ip(q["over"]) / (_ip(q["over"]) + _ip(q["under"]))) for q in on]       # vig-free
+        bo = max(qs, key=lambda q: (-q["line"], q["over"]))                             # lowest line, best price
+        bu = max(qs, key=lambda q: (q["line"], q["under"]))
+        out.append({"player": player, "stat": stat, "line": line, "p_over_book": float(np.median(po)),
+                    "n_books": len({q["book"] for q in qs}),
+                    "best_over": {"line": bo["line"], "price": bo["over"], "book": bo["book"]},
+                    "best_under": {"line": bu["line"], "price": bu["under"], "book": bu["book"]}})
+    return out
+
+
+# ──── model probability ──────────────────────────────────────────────
+def _sd_params() -> dict:
+    try:
+        st = json.loads(MODEL.read_text())["stats"]
+        return {s: (st[s]["sd_a"], st[s]["sd_k"]) for s in MARKETS.values()}
+    except Exception:
+        return _FALLBACK_SD
+
+
+def p_over(mean: float, line: float, stat: str, sdp: dict) -> float:
+    a, k = sdp.get(stat, _FALLBACK_SD[stat])
+    m = max(mean, 0.05)
+    sd = a * m ** k
+    if stat == "pts":
+        return float(1 - norm.cdf((line - m) / sd))
+    var = max(sd * sd, m * 1.01)                       # negative binomial: var > mean
+    n = m * m / (var - m)
+    p = n / (n + m)
+    return float(nbinom.sf(np.floor(line), n, p))     # P(X > line) for a .5 line; P(X >= line+1) for whole
+
+
+def _norm_name(s: str) -> str:
+    s = unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode().lower()
+    s = re.sub(r"[^a-z ]", "", s)
+    return " ".join(w for w in s.split() if w not in ("jr", "sr", "ii", "iii", "iv"))
+
+
+def price_board(board: dict, props: dict) -> list:
+    """Every lined player market on the board's games, priced against the projected box."""
+    sdp = _sd_params()
+    out = []
+    for g in board.get("games", []):
+        ev = (props.get("events") or {}).get(f"{g['home']}|{g['away']}")
+        box = g.get("box") or {}
+        if not ev or "home" not in box:
+            continue
+        proj = {}
+        for side in ("home", "away"):
+            for p in box[side].get("players", []):
+                proj[_norm_name(p["name"])] = (p, g[side])
+        for mk in ev["markets"]:
+            hit = proj.get(_norm_name(mk["player"]))
+            if not hit:
+                continue
+            p, team = hit
+            mean = float(p.get(mk["stat"], 0.0))
+            po = p_over(mean, mk["line"], mk["stat"], sdp)
+            e_over, e_under = po - mk["p_over_book"], (1 - po) - (1 - mk["p_over_book"])
+            side = "OVER" if e_over >= e_under else "UNDER"
+            out.append({"game_id": g["game_id"], "date": board["date"], "tip_utc": g.get("tip_utc"),
+                        "status": g.get("status"), "player_id": p.get("player_id"), "player": p["name"],
+                        "team": team, "opp": g["away"] if team == g["home"] else g["home"],
+                        "stat": mk["stat"], "line": mk["line"], "proj": round(mean, 2),
+                        "proj_min": round(float(p.get("min", 0)), 1), "p_play": p.get("p_play", 1.0),
+                        "p_over": round(po, 4), "p_over_book": round(mk["p_over_book"], 4),
+                        "side": side, "edge": round(max(e_over, e_under), 4),
+                        "best": mk["best_over"] if side == "OVER" else mk["best_under"],
+                        "n_books": mk["n_books"]})
+    out.sort(key=lambda r: -r["edge"])
+    return out
+
+
+def save(day: str, rows: list, fetched_at=None):
+    d = PROC / "props"
+    d.mkdir(exist_ok=True)
+    (d / f"{day}.json").write_text(json.dumps({"date": day, "fetched_at": fetched_at, "min_edge": MIN_EDGE,
+                                               "props": rows}, default=str))
+
+
+def load(day: str) -> dict | None:
+    p = PROC / "props" / f"{day}.json"
+    return json.loads(p.read_text()) if p.exists() else None
+
+
+# ──── ledger: every lined market frozen at tip, graded on the box score ──────
+def record(rows: list) -> int:
+    led = pd.read_parquet(LEDGER) if LEDGER.exists() else pd.DataFrame()
+    frozen = set(led.loc[led["frozen"].astype(bool), "key"]) if len(led) else set()
+    new = []
+    for r in rows:
+        key = f"{r['game_id']}|{r['player_id']}|{r['stat']}"
+        if key in frozen:
+            continue
+        b = r.get("best") or {}
+        new.append({"key": key, **{k: r[k] for k in ("game_id", "date", "player_id", "player", "team", "opp", "stat",
+                                                    "line", "proj", "p_over", "p_over_book", "side", "edge")},
+                    "best_line": b.get("line"), "best_price": b.get("price"), "best_book": b.get("book"),
+                    "is_best": r["edge"] >= MIN_EDGE,
+                    "frozen": r.get("status") not in (None, "STATUS_SCHEDULED", "STATUS_POSTPONED")})
+    if not new:
+        return 0
+    n = pd.DataFrame(new)
+    led = pd.concat([led[~led["key"].isin(n["key"])], n], ignore_index=True) if len(led) else n
+    led.to_parquet(LEDGER, index=False)
+    return len(new)
+
+
+def freeze_started(statuses: dict):
+    if not LEDGER.exists():
+        return
+    led = pd.read_parquet(LEDGER)
+    started = {str(k) for k, s in statuses.items() if s not in ("STATUS_SCHEDULED", "STATUS_POSTPONED")}
+    led.loc[led["game_id"].astype(str).isin(started), "frozen"] = True
+    led.to_parquet(LEDGER, index=False)
+
+
+def grade() -> dict:
+    from nba.config import RAW
+    if not LEDGER.exists():
+        return {"n": 0}
+    led = pd.read_parquet(LEDGER)
+    led = led[led["frozen"].astype(bool)]
+    pl = pd.read_parquet(RAW / "players.parquet")
+    pl["player_id"] = pl["player_id"].astype(str)
+    x = led.merge(pl[["game_id", "player_id", "min", "pts", "reb", "ast", "fg3m", "dnp"]],
+                  on=["game_id", "player_id"], how="inner")
+    x = x[(x["dnp"] == 0) & (x["min"] > 0)]                 # did not play = void, like the books
+    if not len(x):
+        return {"n": 0}
+    x["actual"] = [r[r["stat"]] for r in x.to_dict("records")]
+    diff = np.where(x["side"] == "OVER", x["actual"] - x["line"], x["line"] - x["actual"])
+    x["win"] = pd.Series(np.where(diff > 0, True, np.where(diff < 0, False, None)), index=x.index, dtype=object)
+    bd = np.where(x["side"] == "OVER", x["actual"] - x["best_line"], x["best_line"] - x["actual"])
+    pr = pd.to_numeric(x["best_price"], errors="coerce")
+    win_u = np.where(pr > 0, pr / 100, 100 / pr.abs())
+    x["units"] = np.where(bd > 0, win_u, np.where(bd < 0, -1.0, 0.0))
+
+    def rec(d):
+        w = d["win"].dropna().astype(bool)
+        return {"n": int(len(w)), "w": int(w.sum()), "l": int((~w).sum()),
+                "pct": round(float(w.mean()), 4) if len(w) else None,
+                "units": round(float(d["units"].sum()), 2)}
+    out = {"n": int(len(x)), "best": rec(x[x["is_best"].astype(bool)]), "all": rec(x),
+           "by_stat": {s: {"best": rec(d[d["is_best"].astype(bool)]), "all": rec(d)} for s, d in x.groupby("stat")},
+           "rows": x[x["is_best"].astype(bool)].sort_values("date", ascending=False).head(300)[
+               ["date", "player", "team", "opp", "stat", "side", "line", "proj", "p_over", "p_over_book", "edge",
+                "best_line", "best_price", "best_book", "actual", "win", "units"]].astype(object)
+           .where(lambda d: d.notna(), None).to_dict("records")}
+    return out

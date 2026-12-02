@@ -49,7 +49,7 @@ td.big{font-weight:700}.grid1{display:grid;gap:12px}
 </head>
 <body>
 <header><b>NBA Engine</b>
-<nav id="nav"><a href="#/slate">Slate</a><a href="#/matchups">Matchups</a><a href="#/teams">Teams</a><a href="#/backtest">Backtest</a><a href="#/record">Record</a><a href="#/refresh">Refresh</a></nav>
+<nav id="nav"><a href="#/slate">Slate</a><a href="#/matchups">Matchups</a><a href="#/props">Props</a><a href="#/teams">Teams</a><a href="#/backtest">Backtest</a><a href="#/record">Record</a><a href="#/refresh">Refresh</a></nav>
 <span id="hdr" class="muted"></span></header>
 <main id="app">Loading…</main>
 <script>
@@ -62,7 +62,7 @@ function todayET(){return new Date().toLocaleDateString('en-CA',{timeZone:'Ameri
 async function route(){
   const h=location.hash||'#/slate'; document.querySelectorAll('#nav a').forEach(a=>a.classList.toggle('on',h.startsWith(a.getAttribute('href'))));
   const [_,page,arg]=h.split('/');
-  try{ if(page==='game') return game(arg,h.split('/')[3]); if(page==='matchups') return matchups(arg); if(page==='teams') return teams(); if(page==='backtest') return backtest();
+  try{ if(page==='game') return game(arg,h.split('/')[3]); if(page==='matchups') return matchups(arg); if(page==='props') return propsView(arg); if(page==='teams') return teams(); if(page==='backtest') return backtest();
        if(page==='record') return record(); if(page==='refresh') return refresh(); return slate(arg); }
   catch(e){app.innerHTML='<div class="card bad">'+e+'</div>'}
 }
@@ -266,6 +266,28 @@ async function matchups(day){
    <input type="date" value="${day}" onchange="location.hash='#/matchups/'+this.value"><span class="note">Pick a game for the full breakdown: lineups, projected box score, form, head-to-head.</span></div>`;
   if(!b.games||!b.games.length){app.innerHTML=h+`<div class="card muted">${b.error||'No games on this date.'}</div>`;return}
   app.innerHTML=h+`<div class="sched">${b.games.map(g=>gameCard(g,b)).join('')}</div>`;
+}
+const STN={pts:'Points',reb:'Rebounds',ast:'Assists',fg3m:'Threes'};
+async function propsView(day){
+  day=day||todayET();
+  app.innerHTML='Loading props…';
+  const [d,rec]=await Promise.all([J('/api/props?date='+day),J('/api/props/record')]);
+  const P=d.props||[], me=d.min_edge||0.1, best=P.filter(x=>x.edge>=me);
+  const pr=x=>x==null?'':(x>0?'+':'')+x;
+  const row=x=>`<tr><td><b>${x.player}</b> <span class="muted">${x.team} vs ${x.opp}</span>${x.p_play<1?` <span class="pill q-p">${Math.round(x.p_play*100)}%</span>`:''}</td><td>${STN[x.stat]}</td><td class="acc"><b>${x.side} ${x.line}</b></td><td>${f1(x.proj)} <span class="muted">${f1(x.proj_min)}m</span></td><td>${pct(x.side==='OVER'?x.p_over:1-x.p_over)}</td><td>${pct(x.side==='OVER'?x.p_over_book:1-x.p_over_book)}</td><td class="good">+${(100*x.edge).toFixed(1)}</td><td>${x.best?`${x.best.line} ${pr(x.best.price)} <span class="muted">${x.best.book}</span>`:''}</td><td class="muted">${x.n_books}</td></tr>`;
+  const hdr='<tr><th>Player</th><th>Market</th><th>Lean</th><th>Proj (min)</th><th>Model</th><th>Book (no vig)</th><th>Edge</th><th>Best price</th><th>Books</th></tr>';
+  const w=x=>x&&x.n?`${x.w}-${x.l} (${pct(x.pct)}) ${x.units>0?'+':''}${x.units}u`:'—';
+  const m=(d.model||{}).stats||{};
+  let h=`<div class="card" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><h2 style="margin:0">Player props</h2>
+    <input type="date" value="${day}" onchange="location.hash='#/props/'+this.value">
+    <span class="note">${d.fetched_at?'lines '+new Date(d.fetched_at*1000).toLocaleTimeString():'no prop lines pulled yet'} · ${P.length} lined markets · best = edge ≥ ${Math.round(100*me)} pts of probability</span></div>
+  <div class="grid"><div class="card"><h3>Props record (best)</h3><div style="font-size:20px;font-weight:700">${w(rec.best)}</div><div class="note">all lined markets: ${w(rec.all)}${rec.by_stat?' · '+Object.entries(rec.by_stat).map(([k,v])=>STN[k]+' '+w(v.best)).join(' · '):''}</div></div>
+  <div class="card"><h3>Projection accuracy (out of sample, ${((d.model||{}).n||0).toLocaleString()} player-games)</h3><div class="note">${Object.entries(m).filter(([k])=>STN[k]).map(([k,v])=>`${STN[k]}: MAE ${v.mae} vs ${v.naive_mae} for a season average`).join(' · ')||'—'}</div></div></div>`;
+  h+=`<div class="card scroll"><h3>Best props</h3>${best.length?`<table>${hdr}${best.map(row).join('')}</table>`:'<div class="muted">None above the edge floor right now.</div>'}
+    <p class="note">Model = the projected box score (same numbers as the matchup page) with the error spread measured out of sample. Book = the consensus line's vig-free probability. No historical prop lines are available to backtest against, so every lined market is frozen at tip and graded on the box score in the record above: that is the test. Players who don't play are voided, as at the books.</p></div>`;
+  const games={}; P.forEach(x=>{(games[x.game_id]=games[x.game_id]||[]).push(x)});
+  for(const [gid,xs] of Object.entries(games)) h+=`<details class="card"><summary><b>${xs[0].team} / ${xs[0].opp}</b> <span class="muted">${xs.length} markets</span> <a href="#/game/${gid}/${day}" class="note">matchup ›</a></summary><div class="scroll"><table>${hdr}${xs.sort((a,b)=>b.edge-a.edge).map(row).join('')}</table></div></details>`;
+  app.innerHTML=h;
 }
 async function teams(){
   const d=await J('/api/teams');

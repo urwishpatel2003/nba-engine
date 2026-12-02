@@ -31,7 +31,7 @@ from datetime import timedelta
 
 import pandas as pd
 
-from nba import espn, odds as odds_mod, ledger, lineups as lineups_mod
+from nba import espn, odds as odds_mod, ledger, lineups as lineups_mod, props as props_mod
 from nba.config import PROC, TZ
 from nba.slate import build_board, save_board
 
@@ -81,9 +81,37 @@ def full_refresh(fetch=True):
     with open(PROC / "engine.pkl", "wb") as f:
         pickle.dump(eng, f)
     _, rep = run_backtest(F)
+    try:
+        from nba import props_backtest
+        props_backtest.OUT.write_text(json.dumps(props_backtest.report(props_backtest.build()), indent=1))
+    except Exception as e:
+        log(f"props backtest failed: {e}")
     log(f"backtest: {rep['n_games']} games, ATS {rep['ats'][0]['hit']:.3f}, margin MAE {rep['margin']['model_mae']} vs mkt {rep['margin']['market_mae']}")
     load_artifacts(force=True)
     STATUS["last_full"] = pd.Timestamp.now(tz=TZ).isoformat()
+
+
+def _props_odds() -> dict:
+    """Player-prop lines: pulled at most every PROPS_REFRESH_MIN (default 240) between 10:00 and
+    22:00 ET (~4 credits per game per pull), else the cache. PROPS_REFRESH_MIN=0 turns props off."""
+    import os
+    every = int(os.environ.get("PROPS_REFRESH_MIN", "240"))
+    pr = props_mod.cached()
+    now = pd.Timestamp.now(tz=TZ)
+    if every <= 0 or not (10 <= now.hour < 22):
+        return pr
+    if (time.time() - (pr.get("fetched_at") or 0)) / 60 < every:
+        return pr
+    try:
+        pr = props_mod.fetch(log=log)
+        if pr.get("error"):
+            log(f"props: {pr['error']}")
+            return props_mod.cached()
+        log(f"props: {len(pr['events'])} games, {pr.get('remaining')} credits left")
+    except Exception as e:
+        log(f"props fetch failed: {e}")
+        pr = props_mod.cached()
+    return pr
 
 
 def light_refresh(days=None, fetch_odds=True):
@@ -117,6 +145,7 @@ def light_refresh(days=None, fetch_odds=True):
             if d in days:
                 log(f"scoreboard {d.date()} failed: {e}")
     upcoming = [g for v in scheds.values() for g in v]
+    pr = _props_odds()
     for d in days:
         if d not in scheds:
             continue
@@ -129,6 +158,16 @@ def light_refresh(days=None, fetch_odds=True):
             lu = lineups_mod.load()
         b = build_board(d, L, eng, sched, inj, od, bt, lu, upcoming)
         save_board(b)
+        try:
+            props_mod.freeze_started({g["game_id"]: g["status"] for g in sched})
+            rows = props_mod.price_board(b, pr)
+            props_mod.save(b["date"], rows, pr.get("fetched_at"))
+            nb = sum(r["edge"] >= props_mod.MIN_EDGE for r in rows)
+            if rows:
+                props_mod.record(rows)
+                log(f"props {b['date']}: {len(rows)} lined markets, {nb} best")
+        except Exception as e:
+            log(f"props pricing failed: {e}")
         n = ledger.record(b)
         log(f"board {b['date']}: {len(b['games'])} games ({n} ledger rows open)")
     STATUS["last_light"] = pd.Timestamp.now(tz=TZ).isoformat()
