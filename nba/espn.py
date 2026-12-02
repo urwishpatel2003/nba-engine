@@ -134,6 +134,17 @@ def _num(v):
         return 0.0
 
 
+def officials_of(s: dict) -> str:
+    """Referee crew from a summary payload, "A|B|C" (crew chief first); posted the morning of
+    the game, empty before that."""
+    return "|".join(o.get("displayName", "") for o in sorted((s.get("gameInfo") or {}).get("officials") or [],
+                                                             key=lambda o: o.get("order", 9)))
+
+
+def officials(game_id) -> str:
+    return officials_of(_get(f"{SITE}/summary", {"event": game_id}))
+
+
 def parse_summary(s: dict, game_id: str, game_date: str, season_type: int, periods: int):
     """(game_row, [player_rows], line_row|None) from one ESPN summary payload."""
     comp = s["header"]["competitions"][0]
@@ -142,7 +153,8 @@ def parse_summary(s: dict, game_id: str, game_date: str, season_type: int, perio
     H, A = h["team"]["abbreviation"], a["team"]["abbreviation"]
     g = {"game_id": str(game_id), "date": pd.Timestamp(game_date).strftime("%Y-%m-%d"),
          "season": season_of(game_date), "season_type": int(season_type), "periods": int(periods or 4),
-         "home": H, "away": A, "home_pts": int(h.get("score") or 0), "away_pts": int(a.get("score") or 0)}
+         "home": H, "away": A, "home_pts": int(h.get("score") or 0), "away_pts": int(a.get("score") or 0),
+         "refs": officials_of(s)}
     for side, ab in (("home", H), ("away", A)):
         t = next((t for t in s["boxscore"]["teams"] if t["team"]["abbreviation"] == ab), None)
         m = {x["name"]: x["displayValue"] for x in (t or {}).get("statistics", [])}

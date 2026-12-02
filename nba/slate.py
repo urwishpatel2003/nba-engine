@@ -104,7 +104,8 @@ def team_card(L, team: str, probs: dict, starters=None) -> dict:
     lg = L.lg
     st = set(starters or [])
     players = sorted(({"name": L.p_name.get(p, p), "role": L.role(p), "pos": L.p_pos.get(p, ""),
-                       "exp_min": round(L.p_min.get(p, 0.0), 1), "rating": round(L.rating(p), 1),
+                       "exp_min": round(L.exp_min(p), 1), "rating": round(L.rating(p), 1),
+                       "pm": (round(getattr(L, "rapm", {})[str(p)], 1) if str(p) in getattr(L, "rapm", {}) else None),
                        "p_play": probs.get(p, 1.0), "starter": p in st} for p in probs),
                      key=lambda x: (not x["starter"], -x["exp_min"]))
     t = L.team[team]

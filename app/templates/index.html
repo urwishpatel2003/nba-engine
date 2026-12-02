@@ -251,9 +251,9 @@ async function game(id,day){
   h+=sec('Head to head','last meetings',hh?`<table><tr><th>Date</th><th>Game</th><th>Score</th><th>Line</th><th>ATS</th><th>Total / line</th></tr>${hh}</table>`:'<div class="muted">No meetings in the data.</div>');
   if(d.last_meeting_box) h+=sec('Last meeting box score',d.last_meeting_box.date,realBox(d.last_meeting_box));
   // 10 rotations + injuries
-  const ros=(c,inj)=>`<table><tr><th>Player</th><th>Unit</th><th>Exp min</th><th>Rating</th><th>Status</th></tr>`+c.players.map(p=>`<tr><td>${p.name}${p.starter?' <span class="pill s-p">S</span>':''}</td><td>${p.role}</td><td>${f1(p.exp_min)}</td><td>${f1(p.rating)}</td><td>${statusTag(p)}</td></tr>`).join('')+'</table>'+
+  const ros=(c,inj)=>`<table><tr><th>Player</th><th>Unit</th><th>Exp min</th><th>Rating</th><th>+/-</th><th>Status</th></tr>`+c.players.map(p=>`<tr><td>${p.name}${p.starter?' <span class="pill s-p">S</span>':''}</td><td>${p.role}</td><td>${f1(p.exp_min)}</td><td>${f1(p.rating)}</td><td>${sg(p.pm)}</td><td>${statusTag(p)}</td></tr>`).join('')+'</table>'+
      (inj.length?'<h3>Injury report</h3>'+inj.map(i=>`<div class="note"><b>${i.name}</b> (${i.status}${i.p_play>0&&i.p_play<1?', '+Math.round(i.p_play*100)+'% to play':''}) ${i.detail||''}</div>`).join(''):'');
-  h+=sec('Rotations & injuries','rating = impact per 36 vs league',`<div class="grid"><div><h3>${g.away_name}</h3>${ros(g.cards.away,g.injuries.away)}</div><div><h3>${g.home_name}</h3>${ros(g.cards.home,g.injuries.home)}</div></div>`);
+  h+=sec('Rotations & injuries','rating = impact per 36 · +/- = plus-minus rating, net pts per 48 vs an average player',`<div class="grid"><div><h3>${g.away_name}</h3>${ros(g.cards.away,g.injuries.away)}</div><div><h3>${g.home_name}</h3>${ros(g.cards.home,g.injuries.home)}</div></div>`);
   h+=`<p class="note" style="text-align:center">Every number on this page comes from the same projection as the slate. Model output for research, not betting advice.</p>`;
   app.innerHTML=h;
   let n=0; app.querySelectorAll('.sec').forEach(c=>{n++; const hd=c.querySelector('.sh'); hd.insertAdjacentHTML('afterbegin',`<span class="acc">${String(n).padStart(2,'0')} /</span> `); hd.onclick=()=>c.classList.toggle('closed');});
