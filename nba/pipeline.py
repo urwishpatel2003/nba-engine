@@ -114,6 +114,9 @@ def full_refresh(fetch=True):
     try:
         from nba import props_backtest
         props_backtest.OUT.write_text(json.dumps(props_backtest.report(props_backtest.build()), indent=1))
+        from nba import props_lines
+        if props_lines.HIST.exists():
+            props_lines.run(budget=0, dump=False)      # re-grade the historical lines, refresh the gate
     except Exception as e:
         log(f"props backtest failed: {e}")
     log(f"backtest: {rep['n_games']} games, ATS {rep['ats'][0]['hit']:.3f}, margin MAE {rep['margin']['model_mae']} vs mkt {rep['margin']['market_mae']}")
@@ -240,7 +243,7 @@ def light_refresh(days=None, fetch_odds=True):
             props_mod.freeze_started({g["game_id"]: g["status"] for g in sched})
             rows = props_mod.price_board(b, pr)
             props_mod.save(b["date"], rows, pr.get("fetched_at"))
-            nb = sum(r["edge"] >= props_mod.MIN_EDGE for r in rows)
+            nb = sum(bool(r.get("is_best")) for r in rows)
             if rows:
                 props_mod.record(rows)
                 log(f"props {b['date']}: {len(rows)} lined markets, {nb} best")

@@ -34,10 +34,16 @@ from nba.teams import NAME_TO_ABBR
 
 BASE = "https://api.the-odds-api.com/v4/sports/basketball_nba"
 MARKETS = {"player_points": "pts", "player_rebounds": "reb", "player_assists": "ast", "player_threes": "fg3m"}
-MIN_EDGE = 0.10          # 10 probability points over the vig-free book price; to be re-set from the live record
+MIN_EDGE = 0.10          # calibrated probability points over the vig-free book price (was raw, see below)
+MIN_PPLAY = 0.95         # best props only for players sure to play
+MIN_BOOKS = 3            # and only on a line at least three books agree on
+MAX_MIN = 40.0           # same cap as the projected box
+# History: through 2026-12-01 the edge used the RAW model probability, which flagged ~25% of all
+# lined markets as best and went 21-33 on its first graded night (see PROPS.md).
 CACHE = PROC / "props_cache.json"
 MODEL = PROC / "props_model.json"
 LEDGER = PROC / "props_ledger.parquet"
+GATE = PROC / "props_lines_backtest.json"
 _FALLBACK_SD = {"pts": (3.14, 0.27), "reb": (1.76, 0.25), "ast": (1.30, 0.35), "fg3m": (1.14, 0.40)}
 
 
@@ -105,6 +111,8 @@ def parse(ev: dict) -> list:
         bo = max(qs, key=lambda q: (-q["line"], q["over"]))                             # lowest line, best price
         bu = max(qs, key=lambda q: (q["line"], q["under"]))
         out.append({"player": player, "stat": stat, "line": line, "p_over_book": float(np.median(po)),
+                    "med_over": float(np.median([q["over"] for q in on])),
+                    "med_under": float(np.median([q["under"] for q in on])),
                     "n_books": len({q["book"] for q in qs}),
                     "best_over": {"line": bo["line"], "price": bo["over"], "book": bo["book"]},
                     "best_under": {"line": bu["line"], "price": bu["under"], "book": bu["book"]}})
@@ -120,16 +128,42 @@ def _sd_params() -> dict:
         return _FALLBACK_SD
 
 
-def p_over(mean: float, line: float, stat: str, sdp: dict) -> float:
-    a, k = sdp.get(stat, _FALLBACK_SD[stat])
-    m = max(mean, 0.05)
+def raw_p_over(mean, line, stat: str, ak: tuple):
+    """Uncalibrated P(X > line): normal for points, negative binomial for counts (vectorised)."""
+    a, k = ak
+    m = np.maximum(np.asarray(mean, dtype=float), 0.05)
+    line = np.asarray(line, dtype=float)
     sd = a * m ** k
     if stat == "pts":
-        return float(1 - norm.cdf((line - m) / sd))
-    var = max(sd * sd, m * 1.01)                       # negative binomial: var > mean
+        return 1 - norm.cdf((line - m) / sd)
+    var = np.maximum(sd * sd, m * 1.01)                # negative binomial: var > mean
     n = m * m / (var - m)
     p = n / (n + m)
-    return float(nbinom.sf(np.floor(line), n, p))     # P(X > line) for a .5 line; P(X >= line+1) for whole
+    return nbinom.sf(np.floor(line), n, p)             # P(X > line) for a .5 line; P(X >= line+1) for whole
+
+
+def _cal() -> dict:
+    """Calibration from the volume's props_model.json (rewritten by every full refresh), else the
+    build-time copy (a volume seeded before calibration existed has none until the next refresh)."""
+    from nba.config import ROOT
+    for f in (MODEL, ROOT / "data_seed" / "processed" / "props_model.json"):
+        try:
+            return {s: v["coef"] for s, v in json.loads(f.read_text())["cal"].items()}
+        except Exception:
+            continue
+    return {}
+
+
+def p_over(mean: float, line: float, stat: str, sdp: dict, cal: dict | None = None) -> float:
+    """Calibrated P(over): the raw distribution's probability passed through the per-stat logistic
+    fit in props_backtest.calibrate (the raw one is overconfident and ignores the points skew)."""
+    po = float(raw_p_over(mean, line, stat, sdp.get(stat, _FALLBACK_SD[stat])))
+    c = (cal or {}).get(stat)
+    if not c:
+        return po
+    po = min(max(po, 1e-4), 1 - 1e-4)
+    z = c[0] + c[1] * np.log(po / (1 - po)) + c[2] * np.log(max(mean, 0.1))
+    return float(1 / (1 + np.exp(-z)))
 
 
 def _norm_name(s: str) -> str:
@@ -138,9 +172,33 @@ def _norm_name(s: str) -> str:
     return " ".join(w for w in s.split() if w not in ("jr", "sr", "ii", "iii", "iv"))
 
 
+def _gate() -> dict | None:
+    """Which (stat, side) edge bands beat break-even on real historical prop lines
+    (nba/props_lines.py writes props_lines_backtest.json). None until that backtest exists."""
+    try:
+        return json.loads(GATE.read_text()).get("gate")
+    except Exception:
+        return None
+
+
+def qualifies(stat: str, side: str, edge: float, p_play: float, n_books: int, gate=None) -> bool:
+    """A best prop: calibrated edge >= MIN_EDGE, the player sure to play (P >= MIN_PPLAY: an
+    uncertain player's teammates' minutes are uncertain too), a real consensus (>= MIN_BOOKS), and,
+    once the historical-lines backtest exists, an edge band that beat break-even there."""
+    if edge < MIN_EDGE or (p_play or 0) < MIN_PPLAY or (n_books or 0) < MIN_BOOKS:
+        return False
+    if gate is None:
+        return True
+    floor = gate.get(f"{stat}|{side}")
+    return floor is not None and edge >= floor
+
+
 def price_board(board: dict, props: dict) -> list:
-    """Every lined player market on the board's games, priced against the projected box."""
-    sdp = _sd_params()
+    """Every lined player market on the board's games, priced against the projected box.
+    Means are CONDITIONAL on playing (the books void a DNP): the projected box carries a
+    Questionable player at P(plays) x minutes, which priced a .6 player at 60% of his line and
+    made his UNDER look like a lock."""
+    sdp, cal, gate = _sd_params(), _cal(), _gate()
     out = []
     for g in board.get("games", []):
         ev = (props.get("events") or {}).get(f"{g['home']}|{g['away']}")
@@ -156,17 +214,24 @@ def price_board(board: dict, props: dict) -> list:
             if not hit:
                 continue
             p, team = hit
-            mean = float(p.get(mk["stat"], 0.0))
-            po = p_over(mean, mk["line"], mk["stat"], sdp)
+            pp = float(p.get("p_play", 1.0) or 0.0)
+            mins = float(p.get("min", 0) or 0)
+            f = 1.0
+            if 0 < pp < 1 and mins > 0:
+                f = min(1 / pp, MAX_MIN / mins)        # minutes if he plays, capped like the box
+            mean = float(p.get(mk["stat"], 0.0)) * f
+            po = p_over(mean, mk["line"], mk["stat"], sdp, cal)
             e_over, e_under = po - mk["p_over_book"], (1 - po) - (1 - mk["p_over_book"])
             side = "OVER" if e_over >= e_under else "UNDER"
+            edge = max(e_over, e_under)
             out.append({"game_id": g["game_id"], "date": board["date"], "tip_utc": g.get("tip_utc"),
                         "status": g.get("status"), "player_id": p.get("player_id"), "player": p["name"],
                         "team": team, "opp": g["away"] if team == g["home"] else g["home"],
                         "stat": mk["stat"], "line": mk["line"], "proj": round(mean, 2),
-                        "proj_min": round(float(p.get("min", 0)), 1), "p_play": p.get("p_play", 1.0),
+                        "proj_min": round(mins * f, 1), "p_play": pp,
                         "p_over": round(po, 4), "p_over_book": round(mk["p_over_book"], 4),
-                        "side": side, "edge": round(max(e_over, e_under), 4),
+                        "side": side, "edge": round(edge, 4),
+                        "is_best": qualifies(mk["stat"], side, edge, pp, mk["n_books"], gate),
                         "best": mk["best_over"] if side == "OVER" else mk["best_under"],
                         "n_books": mk["n_books"]})
     out.sort(key=lambda r: -r["edge"])
@@ -177,6 +242,8 @@ def save(day: str, rows: list, fetched_at=None):
     d = PROC / "props"
     d.mkdir(exist_ok=True)
     (d / f"{day}.json").write_text(json.dumps({"date": day, "fetched_at": fetched_at, "min_edge": MIN_EDGE,
+                                               "rule": {"min_edge": MIN_EDGE, "min_p_play": MIN_PPLAY,
+                                                        "min_books": MIN_BOOKS, "gate": _gate()},
                                                "props": rows}, default=str))
 
 
@@ -198,7 +265,7 @@ def record(rows: list) -> int:
         new.append({"key": key, **{k: r[k] for k in ("game_id", "date", "player_id", "player", "team", "opp", "stat",
                                                     "line", "proj", "p_over", "p_over_book", "side", "edge")},
                     "best_line": b.get("line"), "best_price": b.get("price"), "best_book": b.get("book"),
-                    "is_best": r["edge"] >= MIN_EDGE,
+                    "is_best": bool(r.get("is_best", r["edge"] >= MIN_EDGE)),
                     "frozen": r.get("status") not in (None, "STATUS_SCHEDULED", "STATUS_POSTPONED")})
     if not new:
         return 0

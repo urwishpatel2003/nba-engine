@@ -115,10 +115,28 @@ on, 215,909 player-games: pts 4.53 vs 4.70, reb 1.91 vs 1.95, ast 1.30 vs 1.34, 
 0.872. It also fits the error spread `sd = a * mean^k` per stat. `nba/props.py` pulls Odds API
 event props (points/rebounds/assists/threes), takes the consensus line and the median vig-free
 P(over), prices the board's projected box (Normal for points, negative binomial for counts) and
-flags `edge = model P - book P >= MIN_EDGE` (0.10). Rows freeze at tip into `props_ledger.parquet`
-and are graded on the box score (DNP = void, units at the best price). There are no historical
-prop lines, so the live ledger is the only test of edge. Cost: ~4 credits per game per pull;
-`PROPS_REFRESH_MIN` (default 240, 0 = off) between 10:00 and 22:00 ET.
+flags best props with `props.qualifies`. Rows freeze at tip into `props_ledger.parquet`
+and are graded on the box score (DNP = void, units at the best price).
+
+**Best props fix (2026-12-02)**: the first graded night went 21-33 with ~25% of all lined markets
+flagged (edge >= 0.10 on the RAW probability). Against synthetic lines (season average rounded to
+.5) the raw P was overconfident (said 10%, hit 24%) and Normal points ignore the right skew (P over
+the mean hits ~45%), so it leaned OVER on points. Now: (1) `props_backtest.calibrate` fits
+`logit P = c0 + c1*logit(P_raw) + c2*log(mean)` per stat on 2018-19..2023-24 (held-out 2024-25 on:
+Brier pts .2367 -> .2330, reb .2408 -> .2347, ast .2348 -> .2320, threes flat) and every price uses
+it; (2) means are conditional on playing (the box carried a Questionable player at P x minutes,
+pricing his UNDER as a lock; DNP is void); (3) best = calibrated edge >= `MIN_EDGE` (0.10), P(plays)
+>= 0.95, >= 3 books, and once `props_lines_backtest.json` exists only stat x side bands that beat
+break-even on real historical lines in both halves of the sample (`nba/props_lines.py`).
+
+**Historical prop lines** (`nba/props_lines.py`): Odds API history (props from 2023-05-03), 40
+credits per game for 4 markets + 1 per date. Runs on Railway when `PROPS_HISTORY_CREDITS` > 0 (a
+TOTAL budget across restarts, never below 6,000 credits left), resumes from
+`props_lines_done.json`, logs `PROPSBT` summary lines and the priced rows as `PROPSDUMP` gzip+base64
+chunks (the volume isn't reachable from outside). The full refresh re-grades it daily. Selecting
+the floor on the same sample is tuning: the both-halves rule is the guard; quote the live ledger.
+Cost: ~4 credits per game per live pull; `PROPS_REFRESH_MIN` (default 240, 0 = off) between 10:00
+and 22:00 ET.
 
 ## Matchup page, lineups, projected box score
 
@@ -185,4 +203,5 @@ volume the scheduler runs a full refresh ~20 s after boot (builds state, ~1-2 mi
 
 Env vars: `ODDS_API_KEY`, `REFRESH_TOKEN` (guards `POST /api/refresh`), optional
 `REFRESH_HOUR` (ET, default 9), `ODDS_REFRESH_MIN` (default 120, 0 = off), `REFRESH_DAILY`
-(default 1), `PROPS_REFRESH_MIN` (default 240, 0 = props off), `DATA_DIR` (default `<repo>/data`).
+(default 1), `PROPS_REFRESH_MIN` (default 240, 0 = props off),
+`PROPS_HISTORY_CREDITS` (default 0; total credits for the one-off historical prop lines pull), `DATA_DIR` (default `<repo>/data`).

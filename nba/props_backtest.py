@@ -98,6 +98,73 @@ def build() -> pd.DataFrame:
     return p
 
 
+PROP_STATS = ["pts", "reb", "ast", "fg3m"]
+CAL_HOLDOUT = "2024-10-01"     # calibration is fit before this, checked after it, then refit on all
+
+
+def _logit(p):
+    p = np.clip(p, 1e-4, 1 - 1e-4)
+    return np.log(p / (1 - p))
+
+
+def _fit_logistic(X: np.ndarray, y: np.ndarray, l2: float = 1e-3, iters: int = 25) -> np.ndarray:
+    """Plain IRLS logistic regression with an intercept (no sklearn in the hot path)."""
+    X = np.c_[np.ones(len(X)), X]
+    w = np.zeros(X.shape[1])
+    for _ in range(iters):
+        p = 1 / (1 + np.exp(-X @ w))
+        g = X.T @ (y - p) - l2 * w
+        H = (X * (p * (1 - p))[:, None]).T @ X + l2 * np.eye(len(w))
+        step = np.linalg.solve(H, g)
+        w += step
+        if np.abs(step).max() < 1e-8:
+            break
+    return w
+
+
+def _cal_rows(d: pd.DataFrame, s: str, sdp: tuple):
+    """Synthetic book lines: the season-to-date average rounded to the half point (what a casual
+    line looks like; real lines know more, so this understates how much to distrust the model)."""
+    from nba.props import raw_p_over
+    line = np.floor(d[f"naive_{s}"].values) + 0.5
+    ok = np.isfinite(line) & (line >= (3.5 if s == "pts" else 0.5))
+    m = d[f"proj_{s}"].values[ok]
+    po = raw_p_over(m, line[ok], s, sdp)
+    X = np.c_[_logit(po), np.log(np.maximum(m, 0.1))]
+    y = (d[s].values[ok] > line[ok]).astype(float)
+    return X, y, po, d["date"].values[ok]
+
+
+def calibrate(d: pd.DataFrame, sd: dict) -> dict:
+    """The raw normal / negative-binomial P(over) is overconfident (it said 10% on props that hit
+    24%) and points are right-skewed (P(over the mean) is ~45%, not 50%). Fit
+    logit P = c0 + c1*logit(P_raw) + c2*log(mean) per stat on 2018-19..2023-24, report the
+    held-out Brier and reliability on 2024-25 on, then refit on everything for live use."""
+    out = {}
+    for s in PROP_STATS:
+        X, y, po, dt = _cal_rows(d, s, sd[s])
+        tr = dt < CAL_HOLDOUT
+        w = _fit_logistic(X[tr], y[tr])
+        pc = 1 / (1 + np.exp(-(np.c_[np.ones((~tr).sum()), X[~tr]] @ w)))
+        bins = pd.cut(pc, [0, .3, .4, .45, .5, .55, .6, .7, 1])
+        rel = pd.DataFrame({"p": pc, "y": y[~tr]}).groupby(bins, observed=True).agg(
+            n=("y", "size"), p=("p", "mean"), hit=("y", "mean"))
+        rbins = pd.cut(po[~tr], [0, .3, .4, .45, .5, .55, .6, .7, 1])
+        rraw = pd.DataFrame({"p": po[~tr], "y": y[~tr]}).groupby(rbins, observed=True).agg(
+            p=("p", "mean"), hit=("y", "mean"))
+        wall = _fit_logistic(X, y)
+        out[s] = {"coef": [round(float(v), 4) for v in wall],
+                  "holdout_n": int((~tr).sum()),
+                  "holdout_brier_raw": round(float(((po[~tr] - y[~tr]) ** 2).mean()), 4),
+                  "holdout_brier_cal": round(float(((pc - y[~tr]) ** 2).mean()), 4),
+                  "reliability": [{"bin": str(k), "n": int(r.n), "p_cal": round(float(r.p), 3),
+                                   "hit": round(float(r.hit), 3),
+                                   "p_raw": round(float(rraw.loc[k, "p"]), 3) if k in rraw.index else None,
+                                   "hit_raw": round(float(rraw.loc[k, "hit"]), 3) if k in rraw.index else None}
+                                  for k, r in rel.iterrows()]}
+    return out
+
+
 def report(p: pd.DataFrame) -> dict:
     d = p[(p.date >= GRADE_FROM) & (p.n_prev >= 5)]
     out = {"n": int(len(d)), "stats": {}}
@@ -113,6 +180,8 @@ def report(p: pd.DataFrame) -> dict:
                            "naive_mae": round(float(nb.abs().mean()), 3),
                            "corr": round(float(np.corrcoef(d[f"proj_{s}"], d[s])[0, 1]), 3),
                            "sd_a": round(float(np.exp(la)), 4), "sd_k": round(float(kk), 4)}
+    sd = {k: (v["sd_a"], v["sd_k"]) for k, v in out["stats"].items()}
+    out["cal"] = calibrate(d, sd)
     return out
 
 

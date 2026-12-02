@@ -1,0 +1,247 @@
+"""
+nba/props_lines.py  —  best props tested against REAL historical prop lines
+==========================================================================
+Why   The first live night of "best props" went 21-33: the raw model probability was
+      overconfident and ~25% of all lined markets cleared the 10-point edge floor. The only honest
+      way to set a best-prop rule is to price old games against the lines the books actually hung.
+
+Data  The Odds API historical endpoints (player props exist from 2023-05-03, 5-minute snapshots):
+        /v4/historical/sports/basketball_nba/events?date=...          1 credit per call
+        /v4/historical/sports/basketball_nba/events/{id}/odds?date=..  10 x markets x regions = 40
+      One snapshot per game, SNAP_MIN minutes before tip (the close). Games are sampled at random
+      (fixed seed, up to GAMES_PER_DAY per date so the sample spreads over the seasons) from
+      2023-24 on, and the fetch stops at the credit budget. Rows append to
+      data/processed/props_lines_hist.parquet, so a restart resumes where it stopped.
+      Runs on Railway (where the key lives) when PROPS_HISTORY_CREDITS > 0; it never takes the
+      account below CREDIT_FLOOR so live odds keep flowing.
+
+Test  Each lined market gets the props backtest's projection for that player-game (point-in-time
+      rates and minutes, nba/props_backtest.py; the same calibrated P(over) as live), the edge over
+      the consensus vig-free probability, and the result graded at the consensus line, units at the
+      median price on that line (no line shopping). Pushes and DNPs are void.
+
+Gate  For each stat x side, the lowest edge floor (from FLOORS) whose props beat break-even at
+      their own prices with n >= MIN_N in BOTH halves of the sample (older / newer games). A
+      stat x side with no such floor gets no best props. Written to props_lines_backtest.json,
+      which nba/props.qualifies reads.
+"""
+from __future__ import annotations
+
+import base64
+import gzip
+import json
+import os
+import time
+
+import numpy as np
+import pandas as pd
+import requests
+
+from nba.config import ODDS_API_KEY, PROC, RAW
+from nba.teams import NAME_TO_ABBR
+
+BASE = "https://api.the-odds-api.com/v4/historical/sports/basketball_nba"
+HIST = PROC / "props_lines_hist.parquet"
+DONE = PROC / "props_lines_done.json"
+OUT = PROC / "props_lines_backtest.json"
+START = "2023-10-24"          # first full season with historical props
+SNAP_MIN = 10
+GAMES_PER_DAY = 3
+CREDIT_FLOOR = 6000
+FLOORS = [0.04, 0.06, 0.08, 0.10, 0.12, 0.15, 0.20]
+MIN_N = 60
+
+
+def _log(msg):
+    try:
+        from nba.pipeline import log
+        log(msg)
+    except Exception:
+        print(msg, flush=True)
+
+
+# ──── fetch ──────────────────────────────────────────────────────────
+def _sample(seed: int = 7) -> list:
+    """[(date, home, away, game_id)] in fetch order: dates shuffled, up to GAMES_PER_DAY each."""
+    g = pd.read_parquet(RAW / "games.parquet")
+    g = g[(g.date >= START) & (g.season_type.isin([2, 3]))]
+    rng = np.random.default_rng(seed)
+    out = []
+    for d in rng.permutation(sorted(g.date.unique())):
+        day = g[g.date == d]
+        pick = day.iloc[rng.permutation(len(day))[:GAMES_PER_DAY]]
+        out += [(d, r.home, r.away, r.game_id) for r in pick.itertuples()]
+    return out
+
+
+def fetch(budget: int, api_key: str | None = None) -> dict:
+    from nba.props import MARKETS, parse
+    key = api_key or ODDS_API_KEY
+    if not key or budget <= 0:
+        return {"spent": 0, "games": 0}
+    done = json.loads(DONE.read_text()) if DONE.exists() else {"games": [], "spent": 0}
+    seen = set(done["games"])
+    todo = [x for x in _sample() if x[3] not in seen]
+    events_cache, rows, remaining = {}, [], None
+    spent0 = done["spent"]
+    for d, home, away, gid in todo:
+        if done["spent"] + 41 > budget:            # budget is the TOTAL across restarts
+            break
+        if remaining is not None and remaining - 41 < CREDIT_FLOOR:
+            _log(f"props history: stopping, {remaining} credits left (floor {CREDIT_FLOOR})")
+            break
+        try:
+            if d not in events_cache:      # ET date -> list at 23:00Z (evening tips not started yet)
+                r = requests.get(f"{BASE}/events", timeout=30,
+                                 params={"apiKey": key, "date": f"{d}T16:00:00Z"})
+                r.raise_for_status()
+                remaining = int(r.headers.get("x-requests-remaining", remaining or 10**9))
+                done["spent"] += int(r.headers.get("x-requests-last", 1))
+                evs = r.json().get("data", [])
+                # a list taken at 16:00Z holds today's games; tomorrow's may appear too: keep by teams
+                events_cache[d] = {(NAME_TO_ABBR.get(e["home_team"]), NAME_TO_ABBR.get(e["away_team"])): e
+                                   for e in evs if str(e["commence_time"])[:10] in (d, str(pd.Timestamp(d) + pd.Timedelta(days=1))[:10])}
+            ev = events_cache[d].get((home, away))
+            if not ev:
+                done["games"].append(gid)
+                continue
+            snap = (pd.Timestamp(ev["commence_time"]) - pd.Timedelta(minutes=SNAP_MIN)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            r = requests.get(f"{BASE}/events/{ev['id']}/odds", timeout=30, params={
+                "apiKey": key, "date": snap, "regions": "us", "markets": ",".join(MARKETS),
+                "oddsFormat": "american"})
+            r.raise_for_status()
+            remaining = int(r.headers.get("x-requests-remaining", remaining or 10**9))
+            done["spent"] += int(r.headers.get("x-requests-last", 40))
+            j = r.json()
+            for m in parse(j.get("data") or {}):
+                rows.append({"game_id": gid, "date": d, "home": home, "away": away, "snapshot": j.get("timestamp"),
+                             "player": m["player"], "stat": m["stat"], "line": m["line"],
+                             "p_over_book": m["p_over_book"], "med_over": m["med_over"], "med_under": m["med_under"],
+                             "n_books": m["n_books"]})
+            done["games"].append(gid)
+        except Exception as e:
+            _log(f"props history {d} {away}@{home} failed: {e}")
+            time.sleep(2)
+            continue
+        if len(done["games"]) % 10 == 0:
+            _save(rows, done)
+            rows = []
+            _log(f"props history: {len(done['games'])} games, {done['spent']} credits spent, {remaining} left")
+    _save(rows, done)
+    return {"spent": done["spent"] - spent0, "games": len(done["games"]), "remaining": remaining}
+
+
+def _save(rows, done):
+    if rows:
+        n = pd.DataFrame(rows)
+        old = pd.read_parquet(HIST) if HIST.exists() else None
+        (pd.concat([old, n], ignore_index=True) if old is not None else n).to_parquet(HIST, index=False)
+    DONE.write_text(json.dumps(done))
+
+
+# ──── backtest ───────────────────────────────────────────────────────
+def _units(price):
+    price = np.asarray(price, dtype=float)
+    return np.where(price > 0, price / 100, 100 / np.abs(price))
+
+
+def priced(P: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Every historical lined market with the point-in-time projection, calibrated P(over),
+    edge, lean and the graded result."""
+    from nba import props_backtest
+    from nba.props import _cal, _norm_name, _sd_params, p_over
+    h = pd.read_parquet(HIST)
+    if P is None:
+        P = props_backtest.build()
+    P = P[P.game_id.isin(set(h.game_id))].copy()
+    P["key"] = P["name"].map(_norm_name)
+    h["key"] = h["player"].map(_norm_name)
+    x = h.merge(P, on=["game_id", "key"], how="inner", suffixes=("", "_p"))
+    sdp, cal = _sd_params(), _cal()
+    x["proj"] = [r[f"proj_{r['stat']}"] for r in x.to_dict("records")]
+    x["actual"] = [r[r["stat"]] for r in x.to_dict("records")]
+    x["p_over"] = [p_over(m, l, s, sdp, cal) for m, l, s in zip(x.proj, x.line, x.stat)]
+    eo = x.p_over - x.p_over_book
+    x["side"] = np.where(eo >= 0, "OVER", "UNDER")
+    x["edge"] = eo.abs()
+    diff = np.where(x.side == "OVER", x.actual - x.line, x.line - x.actual)
+    x["win"] = np.where(diff > 0, 1.0, np.where(diff < 0, 0.0, np.nan))
+    pr = np.where(x.side == "OVER", x.med_over, x.med_under)
+    x["price"] = pr
+    x["units"] = np.where(diff > 0, _units(pr), np.where(diff < 0, -1.0, 0.0))
+    x["be"] = 1 / (1 + _units(pr))                    # break-even win rate at that price
+    return x[x.win.notna()].reset_index(drop=True)
+
+
+def _rec(d):
+    return {"n": int(len(d)), "hit": round(float(d.win.mean()), 4) if len(d) else None,
+            "be": round(float(d.be.mean()), 4) if len(d) else None,
+            "roi": round(float(d.units.sum() / len(d)), 4) if len(d) else None}
+
+
+def report(x: pd.DataFrame) -> dict:
+    mid = x.date.sort_values().iloc[len(x) // 2]
+    out = {"n": int(len(x)), "games": int(x.game_id.nunique()), "dates": [x.date.min(), x.date.max()],
+           "split_date": mid, "all": _rec(x),
+           "mae": {s: {"model": round(float((d.proj - d.actual).abs().mean()), 3),
+                       "line": round(float((d.line - d.actual).abs().mean()), 3), "n": int(len(d))}
+                   for s, d in x.groupby("stat")},
+           "bands": {}, "gate": {}}
+    for (s, side), d in x.groupby(["stat", "side"]):
+        rows = []
+        for f in FLOORS:
+            q = d[d.edge >= f]
+            a, b = q[q.date < mid], q[q.date >= mid]
+            rows.append({"floor": f, **_rec(q), "older": _rec(a), "newer": _rec(b)})
+        out["bands"][f"{s}|{side}"] = rows
+        ok = [r["floor"] for r in rows
+              if r["older"]["n"] >= MIN_N and r["newer"]["n"] >= MIN_N
+              and r["older"]["roi"] > 0 and r["newer"]["roi"] > 0]
+        if ok:
+            out["gate"][f"{s}|{side}"] = min(ok)
+    # how much of the model to trust next to the book: logit P = a + b*logit(book) + c*logit(model)
+    from nba.props_backtest import _fit_logistic, _logit
+    y = ((x.side == "OVER") == (x.win == 1)).astype(float).values      # 1 = went over
+    w = _fit_logistic(np.c_[_logit(x.p_over_book.values), _logit(x.p_over.values)], y)
+    out["blend"] = {"intercept": round(float(w[0]), 3), "book": round(float(w[1]), 3), "model": round(float(w[2]), 3)}
+    return out
+
+
+def dump_to_log(x: pd.DataFrame, chunk: int = 3000):
+    """The volume isn't reachable from outside Railway; the priced rows go to the log as gzip+base64
+    so they can be pulled and studied offline."""
+    cols = ["game_id", "date", "player", "stat", "line", "p_over_book", "med_over", "med_under", "n_books",
+            "proj", "proj_min", "actual", "p_over", "side", "edge", "win", "units"]
+    b = base64.b64encode(gzip.compress(x[cols].to_csv(index=False).encode())).decode()
+    parts = [b[i:i + chunk] for i in range(0, len(b), chunk)]
+    for i, p in enumerate(parts):
+        _log(f"PROPSDUMP {i + 1}/{len(parts)} {p}")
+
+
+def run(budget: int | None = None, dump: bool | None = None):
+    """Fetch (up to the budget), refit the projection calibration, price, report, set the gate."""
+    from nba import props_backtest
+    budget = int(os.environ.get("PROPS_HISTORY_CREDITS", "0")) if budget is None else budget
+    if budget > 0:
+        r = fetch(budget)
+        _log(f"props history fetch: {r}")
+    if not HIST.exists():
+        return None
+    P = props_backtest.build()
+    props_backtest.OUT.write_text(json.dumps(props_backtest.report(P), indent=1))
+    x = priced(P)
+    rep = report(x)
+    OUT.write_text(json.dumps(rep, indent=1, default=str))
+    _log(f"PROPSBT {rep['n']} lined markets, {rep['games']} games {rep['dates']}: all {rep['all']} blend {rep['blend']}")
+    for k, v in rep["mae"].items():
+        _log(f"PROPSBT mae {k}: model {v['model']} line {v['line']} (n={v['n']})")
+    for k, rows in rep["bands"].items():
+        _log(f"PROPSBT {k}: " + " | ".join(f">={r['floor']}: {r['n']} {r['hit']} roi {r['roi']}" for r in rows))
+    _log(f"PROPSBT gate {rep['gate']}")
+    if dump if dump is not None else budget > 0:
+        dump_to_log(x)
+    return rep
+
+
+if __name__ == "__main__":
+    print(json.dumps(run(), indent=1, default=str))
