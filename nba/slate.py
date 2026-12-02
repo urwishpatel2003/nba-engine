@@ -33,7 +33,7 @@ from nba.teams import TEAMS
 TOP_ATS = 3            # daily Top Picks: at most N spread edges >= MIN_EDGE_SPREAD ...
 TOP_OU = 3             # ... and N total edges >= MIN_EDGE_TOTAL (biggest |edge| first; needs a line)
 MIN_EDGE_SPREAD = 4.0
-MIN_EDGE_TOTAL = 3.0    # market-anchored total (nba/totals.py): 3+ pt edges went 55% walk-forward, 58% held out
+MIN_EDGE_TOTAL = 7.0    # Uvi's rule (2026-12-01, kept 2026-12-02 on the market-anchored scale, where 7+ is rare)
 RETURN_MIN = 8.0       # a returning player must have been a real rotation piece (exp. minutes)
 LIVE_OK = (None, "STATUS_SCHEDULED", "STATUS_POSTPONED")   # statuses that are still priced live
 RETURN_P = 0.75        # depth-chart starter back from injury, no status listed: likely, not sure

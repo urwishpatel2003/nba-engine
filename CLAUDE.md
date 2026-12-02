@@ -69,7 +69,7 @@ backfilled 2016-17 on into `data/raw/officials.parquet`, live crews fetched the 
 by `pipeline._attach_refs`). Protocol: alpha picked on 2018-19..2023-24, then ONE run on 2024-25..
 2026-27. Held out: MAE 14.292 vs market 14.306; O/U at edge >= 2 54.0% (n=687), >= 3 58.0% (n=224).
 Pipeline walk-forward (monthly refits, all graded seasons): MAE 14.330 vs 14.334; >= 2 54.3%
-(n=1,830), >= 3 54.9% (n=526). Edges are small by design; `MIN_EDGE_TOTAL` is 3 on this scale.
+(n=1,830), >= 3 54.9% (n=526). Edges are small by design; `MIN_EDGE_TOTAL` stays 7 (Uvi's choice), so total Top Picks are rare.
 
 **Spreads are NOT beaten with pregame information.** A residual GBM with the backtest's
 "who actually played" availability shows 54-60% ATS, but the same model with availability known
@@ -144,7 +144,7 @@ prop lines, so the live ledger is the only test of edge. Cost: ~4 credits per ga
   Feeds squad, value, rapm and the projected box. Backtest effect is ~0 (returns are rare); it is
   there so a returning star's box and props are not priced at full minutes.
 - Top Picks (`rank_picks`): only spread edges >= `MIN_EDGE_SPREAD` (4) and total edges >=
-  `MIN_EDGE_TOTAL` (Uvi's rule was 7 on the engine-total scale; 3 on the market-anchored scale); up to 3 each, biggest |edge| first, locked at tip. Days with
+  `MIN_EDGE_TOTAL` (7, Uvi's rule, kept 2026-12-02 on the market-anchored scale knowing 7+ edges are rare); up to 3 each, biggest |edge| first, locked at tip. Days with
   no qualifying edge have no Top Picks. `band_hit` (the backtest hit rate of the edge's band) is
   shown on the cards: in the walk-forward the 3-5 pt ATS band covered ~52% and 5-7 ~46%, and the
   totals bands are all at or below 50%.
