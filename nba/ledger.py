@@ -121,6 +121,8 @@ def grade() -> dict:
     top_o = x[pd.to_numeric(x.ou_rank, errors="coerce").notna() & (x.t_edge.astype(float).abs() >= MIN_EDGE_TOTAL)
                & (x.date.astype(str) >= TOTALS_MODEL_FROM)]
     top_all = pd.concat([top_a.assign(_w=top_a.ats_win), top_o.assign(_w=top_o.ou_win)])
+    x["ats_rank"] = x.ats_rank.where(x.index.isin(top_a.index), None)   # rows show only picks that count
+    x["ou_rank"] = x.ou_rank.where(x.index.isin(top_o.index), None)
     tw = top_all["_w"].dropna()
     def units_at(df, wcol, pcol):
         d = df[df[wcol].notna() & pd.to_numeric(df[pcol], errors="coerce").notna()]

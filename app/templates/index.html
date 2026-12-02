@@ -24,6 +24,11 @@ button{cursor:pointer}h2{font-size:16px;margin:4px 0 10px}h3{font-size:14px;marg
 .scroll{overflow-x:auto}
 .sh{cursor:pointer}
 .sched{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:14px}
+.dayc summary{cursor:pointer;display:flex;flex-wrap:wrap;gap:10px;align-items:center;list-style:none}.dayc summary::-webkit-details-marker{display:none}
+.dayc summary::before{content:'▸';color:var(--acc,#f28c28)}.dayc[open] summary::before{content:'▾'}
+.dstats{display:flex;gap:14px;flex-wrap:wrap;margin-left:auto}.rgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px;margin-top:12px}
+.rcard{border:1px solid var(--line);border-radius:10px;padding:10px}.rcard.top{border-color:#f28c28}.rc-h{display:flex;justify-content:space-between;align-items:center;font-size:15px;margin-bottom:6px}
+.rc-h img{width:22px;height:22px;vertical-align:middle;margin:0 5px}.rc-top{font-size:12px;margin-bottom:4px}.pill.wl.w{background:#16351f;color:#4ade80}.pill.wl.l{background:#3a1717;color:#f87171}
 .gcard{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;cursor:pointer;position:relative}
 .gcard:hover{border-color:var(--acc)}
 .gcard.top{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc) inset}
@@ -320,16 +325,31 @@ async function record(){
   const bestT=(t,x,base)=>`<div class="card" style="text-align:center"><div class="note">${t}</div><div style="font-size:24px;font-weight:700" class="${x&&x.units>0?'good':x&&x.units<0?'bad':''}">${x&&x.units!=null?(x.units>0?'+':'')+x.units.toFixed(2)+'u':'—'}</div><div class="muted">${x&&x.n?`${x.w}-${x.l} · vs ${base&&base.units!=null?(base.units>0?'+':'')+base.units.toFixed(2)+'u':'—'} at −110`:'no data yet'}</div></div>`;
   const tile=(t,x)=>`<div class="card" style="text-align:center"><div class="note">${t}</div><div style="font-size:26px;font-weight:700">${w(x)}</div><div class="${x&&x.pct>=0.524?'good':'bad'}">${p(x)} <span class="muted">${u(x)}</span></div></div>`;
   let h=`<h2>Top Picks</h2><div class="grid">${tile('All Top Picks',r.top_all)}${tile('Top ATS',r.top_ats)}${tile('Top Totals',r.top_ou)}</div>
-  <h2>All games</h2><div class="grid">${tile('ATS, every game',r.ats_all)}${tile('O/U, every game',r.ou_all)}${tile('ATS, flagged (edge ≥ 4)',r.ats_flagged)}${tile('O/U, flagged (edge ≥ 7)',r.ou_flagged)}</div>
+  <h2>All games</h2><div class="grid">${tile('ATS, every game',r.ats_all)}${tile('O/U, every game',r.ou_all)}${tile('ATS, flagged (edge ≥ 4)',r.ats_flagged)}${tile('O/U, flagged (edge ≥ 3)',r.ou_flagged)}</div>
   <h2>Market check <span class="note">the early signal: does the line move toward our leans?</span></h2>
   <div class="grid">${clvT('CLV, every ATS lean',r.clv_ats)}${clvT('CLV, every total lean',r.clv_ou)}${clvT('CLV, Top ATS',r.clv_top_ats)}${clvT('CLV, Top Totals',r.clv_top_ou)}</div>
   <div class="grid">${bestT('ATS at best book price',r.best_ats,r.ats_all)}${bestT('Totals at best book price',r.best_ou,r.ou_all)}${bestT('Top ATS at best price',r.best_top_ats,r.top_ats)}${bestT('Top Totals at best price',r.best_top_ou,r.top_ou)}</div>
   <p class="note">CLV = how far the consensus line moved between the first board that had a line and tip, measured from the lean we had at first sight (+ = the market came to us). Sustained positive CLV is the earliest sign of a real edge — usually visible within a few hundred picks, long before win-loss. "Best price" grades each lean at the best number and price any book offered at tip (line shopping) instead of the median at −110.</p>
   <p class="note">Units at −110, 1 unit per pick. Break-even 52.4%. Margin error: model ${r.margin_mae} vs market ${r.market_mae}. Every row was frozen at tip and graded on the final.</p>
-  <div class="card scroll"><table><tr><th>Date</th><th>Game</th><th>Top</th><th>Model</th><th>Line</th><th>Edge</th><th>Lean</th><th>Final</th><th>ATS</th><th>Total / line</th><th>O/U</th></tr>`;
-  for(const x of r.rows){ const top=[x.ats_rank?'ATS #'+x.ats_rank:'',x.ou_rank?'Tot #'+x.ou_rank:''].filter(Boolean).join(' · ');
-    h+=`<tr${top?' style="background:#1d1710"':''}><td>${x.date}</td><td>${x.away} @ ${x.home}</td><td class="acc">${top}</td><td>${sg(x.pred_margin)}</td><td>${sg(x.spread_home)}</td><td>${sg(x.edge)}</td><td>${x.pick_side||''} ${x.pick_line!=null?sg(x.pick_line):''}${x.pick_flag?' ★':''}</td><td>${x.away_pts}-${x.home_pts}</td><td class="${x.ats_win?'good':'bad'}">${x.ats_win==null?'push':x.ats_win?'W':'L'}</td><td>${f1(x.pred_total)} / ${f1(x.total_line)} ${x.pick_total||''}</td><td class="${x.ou_win?'good':'bad'}">${x.ou_win==null?'push':x.ou_win?'W':'L'}</td></tr>`; }
-  app.innerHTML=h+'</table></div>';
+  <h2>By day <span class="note">tap a day to open its games</span></h2>`;
+  const res=v=>v==null?'<span class="pill">push</span>':v?'<span class="pill wl w">W</span>':'<span class="pill wl l">L</span>';
+  const rec=(xs,k)=>{const g=xs.filter(x=>x[k]!=null); const wn=g.filter(x=>x[k]).length; return g.length?`${wn}-${g.length-wn}`:'—'};
+  const days={}; for(const x of r.rows)(days[x.date]=days[x.date]||[]).push(x);
+  Object.keys(days).sort().reverse().forEach((d,i)=>{
+    const xs=days[d], tops=xs.filter(x=>x.ats_rank||x.ou_rank);
+    const topRec=(()=>{let wn=0,ln=0; for(const x of xs){ if(x.ats_rank&&x.ats_win!=null){x.ats_win?wn++:ln++} if(x.ou_rank&&x.ou_win!=null){x.ou_win?wn++:ln++} } return wn+ln?`${wn}-${ln}`:'—'})();
+    h+=`<details class="card dayc"${i===0?' open':''}><summary><b>${new Date(d+'T12:00:00').toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'})}</b>
+      <span class="dstats"><span>ATS <b>${rec(xs,'ats_win')}</b></span><span>O/U <b>${rec(xs,'ou_win')}</b></span><span class="acc">Top <b>${topRec}</b></span><span class="muted">${xs.length} games</span></span></summary>
+      <div class="rgrid">${xs.sort((a,b)=>(a.ats_rank||a.ou_rank?0:1)-(b.ats_rank||b.ou_rank?0:1)).map(x=>{
+        const top=[x.ats_rank?'🔥 ATS #'+x.ats_rank:'',x.ou_rank?'🔥 Total #'+x.ou_rank:''].filter(Boolean).join(' · ');
+        return `<div class="rcard${top?' top':''}">
+          <div class="rc-h"><span><img src="${logo(x.away)}" onerror="this.style.display='none'">${x.away} <b>${x.away_pts}</b></span><span class="muted">@</span><span><b>${x.home_pts}</b> ${x.home}<img src="${logo(x.home)}" onerror="this.style.display='none'"></span></div>
+          ${top?`<div class="acc rc-top">${top}</div>`:''}
+          <div class="gc-row"><span>ATS · ${x.pick_side||'—'} ${x.pick_line!=null?sg(x.pick_line):''} <span class="muted">edge ${sg(x.edge)}</span></span>${x.pick_side?res(x.ats_win):''}</div>
+          <div class="gc-row"><span>O/U · ${x.pick_total||'—'} ${f1(x.total_line)} <span class="muted">edge ${sg(x.t_edge)}</span></span>${x.pick_total?res(x.ou_win):''}</div>
+          <div class="gc-row muted"><span>Model ${sg(x.pred_margin)} / ${f1(x.pred_total)}</span><span>${x.clv!=null?'CLV '+sg(x.clv):''}</span></div></div>`}).join('')}</div></details>`;
+  });
+  app.innerHTML=h;
 }
 async function refresh(){
   const s=await J('/api/refresh/status');
