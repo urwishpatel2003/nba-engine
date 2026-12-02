@@ -60,6 +60,23 @@ Plus opponent-adjusted ratings, rest, back-to-backs, home court. A ridge fit tur
 (each already in points) into margin and total; `Engine.components` shows where the margin
 comes from. Constants carry inline reasons; keep the reason next to the number when tuning.
 
+## Totals: market total + what it misses (2026-12-02)
+
+The engine's own total loses to the line (MAE 14.86 vs 14.33; edges 48-49% O/U). The board's total
+is now `nba/totals.py`: the closing total plus a heavily shrunk ridge (ALPHA 3000) on (final total -
+line) using the point-in-time team features, the line, and the referee crew (`nba/refs.py`; crews
+backfilled 2016-17 on into `data/raw/officials.parquet`, live crews fetched the morning of the game
+by `pipeline._attach_refs`). Protocol: alpha picked on 2018-19..2023-24, then ONE run on 2024-25..
+2026-27. Held out: MAE 14.292 vs market 14.306; O/U at edge >= 2 54.0% (n=687), >= 3 58.0% (n=224).
+Pipeline walk-forward (monthly refits, all graded seasons): MAE 14.330 vs 14.334; >= 2 54.3%
+(n=1,830), >= 3 54.9% (n=526). Edges are small by design; `MIN_EDGE_TOTAL` is 3 on this scale.
+
+**Spreads are NOT beaten with pregame information.** A residual GBM with the backtest's
+"who actually played" availability shows 54-60% ATS, but the same model with availability known
+before the game (who played in the team's previous game) is 49.9%, and `played > 0 min` also leaks
+garbage-time usage. Live, the active list is known ~30-60 min pre-tip and the close usually has it.
+Only the live ledger can show a lineup-timing edge; don't quote the backtest number.
+
 ## Style clashes (tested 2026-12-01, not in the model)
 
 `state` tracks 3P%, 2P%, FT%, assisted-FG rate, blocked-2s rate and steal rate (offense and
@@ -127,7 +144,7 @@ prop lines, so the live ledger is the only test of edge. Cost: ~4 credits per ga
   Feeds squad, value, rapm and the projected box. Backtest effect is ~0 (returns are rare); it is
   there so a returning star's box and props are not priced at full minutes.
 - Top Picks (`rank_picks`): only spread edges >= `MIN_EDGE_SPREAD` (4) and total edges >=
-  `MIN_EDGE_TOTAL` (7), Uvi's rule; up to 3 each, biggest |edge| first, locked at tip. Days with
+  `MIN_EDGE_TOTAL` (Uvi's rule was 7 on the engine-total scale; 3 on the market-anchored scale); up to 3 each, biggest |edge| first, locked at tip. Days with
   no qualifying edge have no Top Picks. `band_hit` (the backtest hit rate of the edge's band) is
   shown on the cards: in the walk-forward the 3-5 pt ATS band covered ~52% and 5-7 ~46%, and the
   totals bands are all at or below 50%.

@@ -480,6 +480,13 @@ def build(games=None, players=None, lines=None, return_state=False):
     F = F.merge(lines[["game_id", "spread_home", "total_line", "line_source"]], on="game_id", how="left")
     F["margin"] = F["home_pts"] - F["away_pts"]
     F["total"] = F["home_pts"] + F["away_pts"]
+    try:                                                # referee crew features (point in time)
+        from nba.refs import history
+        rh, L.ref_table = history()
+        F = F.merge(rh, on="game_id", how="left")
+    except Exception as e:
+        print(f"referee history unavailable: {e}", flush=True)
+        L.ref_table = {}
     return (F, L) if return_state else F
 
 

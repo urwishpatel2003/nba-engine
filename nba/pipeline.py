@@ -77,6 +77,8 @@ def full_refresh(fetch=True):
         pickle.dump(L, f)
     log(f"state rebuilt: {len(F)} games in {time.time() - t:.0f}s")
     eng = Engine().fit(F[F.date >= TRAIN_START])
+    from nba.totals import TotalsModel
+    eng.totals = TotalsModel().fit(F[F.date >= TRAIN_START])      # market-anchored total (nba/totals.py)
     eng.save()
     with open(PROC / "engine.pkl", "wb") as f:
         pickle.dump(eng, f)
@@ -112,6 +114,22 @@ def _props_odds() -> dict:
         log(f"props fetch failed: {e}")
         pr = props_mod.cached()
     return pr
+
+
+def _attach_refs(sched: list):
+    """Referee crews (posted the morning of the game) onto the schedule rows; cached so a crew is
+    fetched once. Failures leave the crew empty (= an average crew)."""
+    p = PROC / "refs_live.json"
+    cache = json.loads(p.read_text()) if p.exists() else {}
+    for g in sched:
+        gid = str(g["game_id"])
+        if not cache.get(gid) and g.get("status") in (None, "STATUS_SCHEDULED"):
+            try:
+                cache[gid] = espn.officials(gid)
+            except Exception as e:
+                log(f"officials {gid} failed: {e}")
+        g["refs"] = cache.get(gid, "")
+    p.write_text(json.dumps(dict(list(cache.items())[-400:])))
 
 
 def light_refresh(days=None, fetch_odds=True):
@@ -150,6 +168,7 @@ def light_refresh(days=None, fetch_odds=True):
         if d not in scheds:
             continue
         sched = scheds[d]
+        _attach_refs(sched)
         ledger.freeze_started({g["game_id"]: g["status"] for g in sched})
         try:
             lu = lineups_mod.fetch(sched, log=log)

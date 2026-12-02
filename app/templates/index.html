@@ -196,7 +196,8 @@ async function game(id,day){
    <tr><td>Spread (${H})</td><td>${sg(g.fair_spread_home)}</td><td>${g.spread_home==null?'—':sg(g.spread_home)}</td><td class="${g.pick_flag?'acc':''}">${sg(g.edge)}</td><td>${g.pick_side?`<span class="pill ${g.pick_flag?'flag':''}">${g.pick_side} ${sg(g.pick_line)}</span>`:'—'}</td></tr>
    <tr><td>Total</td><td>${f1(g.pred_total)}</td><td>${f1(g.total_line)}</td><td class="${g.total_flag?'acc':''}">${sg(g.t_edge)}</td><td>${g.pick_total?`<span class="pill ${g.total_flag?'flag':''}">${g.pick_total}</span>`:'—'}</td></tr>
    ${g.ml_home!=null?`<tr><td>Moneyline</td><td>${H} ${hp}%</td><td>${A} ${g.ml_away>0?'+':''}${g.ml_away} / ${H} ${g.ml_home>0?'+':''}${g.ml_home}</td><td></td><td></td></tr>`:''}</table>
-   <p class="note">${g.n_books?g.n_books+' books, median line. ':'No market line yet. '}${hist?hist+'. ':''}Break-even at −110 is 52.4%; the backtest says the market has been the better number, so leans are research.</p>`);
+   <p class="note">${g.n_books?g.n_books+' books, median line. ':'No market line yet. '}${hist?hist+'. ':''}Break-even at −110 is 52.4%.</p>
+   <p class="note">Total = the market total plus what it tends to miss (team style, pace, lineups, referee crew); held-out seasons: 54% O/U on 2+ pt edges. Engine-only total ${f1(g.engine_total)}. Referees: ${g.refs?g.refs.split('|').join(', '):'not posted yet (posted the morning of the game)'}.</p>`);
   // 02 lineups
   const lu=(side,tm)=>{const l=(g.lineups||{})[side]||{}; const src=l.source==='official'?'<span class="good">official starters</span>':l.source==='depth'?'projected (ESPN depth chart)':'not posted yet';
     return `<div><h3>${tm} · ${src}${l.posted?' · active list posted':''}</h3>${(l.starters||[]).length?'<ol style="margin:0;padding-left:18px">'+l.starters.map(s=>`<li>${s.name} <span class="muted">${s.role}</span></li>`).join('')+'</ol>':'<div class="muted">—</div>'}</div>`;};

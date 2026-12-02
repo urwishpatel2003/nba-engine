@@ -33,7 +33,7 @@ from nba.teams import TEAMS
 TOP_ATS = 3            # daily Top Picks: at most N spread edges >= MIN_EDGE_SPREAD ...
 TOP_OU = 3             # ... and N total edges >= MIN_EDGE_TOTAL (biggest |edge| first; needs a line)
 MIN_EDGE_SPREAD = 4.0
-MIN_EDGE_TOTAL = 7.0
+MIN_EDGE_TOTAL = 3.0    # market-anchored total (nba/totals.py): 3+ pt edges went 55% walk-forward, 58% held out
 RETURN_MIN = 8.0       # a returning player must have been a real rotation piece (exp. minutes)
 LIVE_OK = (None, "STATUS_SCHEDULED", "STATUS_POSTPONED")   # statuses that are still priced live
 RETURN_P = 0.75        # depth-chart starter back from injury, no status listed: likely, not sure
@@ -196,10 +196,17 @@ def build_board(day, L, eng, sched: list[dict], inj: pd.DataFrame, odds: dict, b
         comp["hfa"] = float(comp["hfa"]) + float(comp.pop("neutral"))   # venue = one number (0-ish when neutral)
         mk = lookup(odds, H, A) or {}
         sp, tl = mk.get("spread_home"), mk.get("total_line")
+        engine_total = pt
+        crew = g.get("refs") or ""
+        if tl is not None and getattr(eng, "totals", None) is not None:
+            from nba.refs import crew_features
+            F2 = F.assign(total_line=float(tl), **crew_features(getattr(L, "ref_table", {}) or {}, crew))
+            pt = float(eng.totals.predict(F2)[0])      # market total + modeled miss (nba/totals.py)
         row = {**{k: g.get(k) for k in ("game_id", "tip_utc", "status", "home_pts", "away_pts", "period")},
                "home": H, "away": A, "home_name": TEAMS[H], "away_name": TEAMS[A], "neutral": meta["neutral"],
                "teams": {"home": tinfo(H, g, "home"), "away": tinfo(A, g, "away")},
-               "pred_margin": round(pm, 1), "pred_total": round(pt, 1),
+               "pred_margin": round(pm, 1), "pred_total": round(pt, 1), "engine_total": round(engine_total, 1),
+               "refs": crew,
                "pred_home": round((pt + pm) / 2, 1), "pred_away": round((pt - pm) / 2, 1),
                "fair_spread_home": round(-pm, 1),
                "components": {k: round(float(v), 2) for k, v in comp.items()},

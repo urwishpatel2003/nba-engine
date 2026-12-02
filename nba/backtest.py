@@ -30,6 +30,7 @@ from scipy.optimize import minimize_scalar
 
 from nba.config import PROC
 from nba.model import Engine
+from nba.totals import TotalsModel
 
 TRAIN_START = "2016-11-20"
 GRADE_FROM_SEASON = 2019
@@ -48,6 +49,11 @@ def walk_forward(F: pd.DataFrame) -> pd.DataFrame:
             continue
         eng = Engine().fit(tr)
         p = eng.predict(te)
+        p["engine_total"] = p["pred_total"]
+        # the total we bet: market total + modeled miss (nba/totals.py), refit monthly as well
+        tm = TotalsModel().fit(tr)
+        adj = tm.predict(te)
+        p["pred_total"] = np.where(np.isnan(adj), p["engine_total"], adj)
         out.append(te.join(p))
     return pd.concat(out)
 
@@ -97,6 +103,7 @@ def grade(B: pd.DataFrame) -> dict:
                       "model_vs_market_corr": round(float(np.corrcoef(B.pred_margin, B.mkt_margin)[0, 1]), 3),
                       "best_blend_w_model": blend("pred_margin", "mkt_margin", "margin")},
            "total": {"model_mae": round(float((B.pred_total - B.total).abs().mean()), 3),
+                     "engine_mae": (round(float((B.engine_total - B.total).abs().mean()), 3) if "engine_total" in B else None),
                      "market_mae": round(float((B.total_line - B.total).abs().mean()), 3),
                      "model_corr": round(float(np.corrcoef(B.pred_total, B.total)[0, 1]), 3),
                      "market_corr": round(float(np.corrcoef(B.total_line, B.total)[0, 1]), 3),
