@@ -106,7 +106,7 @@ function gameCard(g,b){
     ${oh.length||oa.length?`<div class="gc-row"><span>⚕ Out</span><b style="text-align:right">${[[g.away,oa],[g.home,oh]].filter(x=>x[1].length).map(x=>x[0]+': '+x[1].join(', ')).join(' · ')}</b></div>`:''}
     <div class="gc-row"><span>Lineups</span><b>${g.away} ${lst(l.away)} · ${g.home} ${lst(l.home)}</b></div>
     ${fr}
-    <div class="gc-row" style="margin-top:6px"><span class="muted">${g.edge_hist?`edges this size: ${pct(g.edge_hist.hit)} ATS (n=${g.edge_hist.n})`:''}</span><span class="acc">details ›</span></div>
+    <div class="gc-row" style="margin-top:6px"><span class="muted">${g.band_hit!=null?`edges this size: ${pct(g.band_hit)} ATS in backtest`:''}</span><span class="acc">details ›</span></div>
   </div>`;
 }
 async function slate(day){
@@ -122,7 +122,7 @@ async function slate(day){
   const ta=b.games.filter(g=>g.ats_rank).sort((x,y)=>x.ats_rank-y.ats_rank), to=b.games.filter(g=>g.ou_rank).sort((x,y)=>x.ou_rank-y.ou_rank);
   if(ta.length||to.length){
     const chip=(g,txt,e)=>`<a class="tp" href="#/game/${g.game_id}/${b.date}"><img src="${(g.teams&&g.teams.home&&g.teams.home.logo)||logo(g.home)}" onerror="this.style.display='none'"><span>${txt}</span><span class="muted">${g.away} @ ${g.home} · edge ${sg(e)}</span></a>`;
-    h+=`<div class="card"><h2 style="margin:0 0 8px">🔥 Top Picks <span class="note">the day's ${ta.length} biggest spread edges and ${to.length} biggest total edges · each locks at its game's tip · graded separately on the Record page</span></h2>
+    h+=`<div class="card"><h2 style="margin:0 0 8px">🔥 Top Picks <span class="note">${ta.length} spread and ${to.length} total leans (1+ pt), ranked by how often edges that size hit in the backtest · each locks at its game's tip · graded separately on the Record page</span></h2>
       <div class="tps"><div><h3>ATS</h3>${ta.map(g=>chip(g,`#${g.ats_rank} ${g.pick_side} ${sg(g.pick_line)}`,g.edge)).join('')||'<div class="muted">no lines yet</div>'}</div>
       <div><h3>Totals</h3>${to.map(g=>chip(g,`#${g.ou_rank} ${g.pick_total} ${f1(g.total_line)}`,g.t_edge)).join('')||'<div class="muted">no lines yet</div>'}</div></div>
       <p class="note" style="margin-bottom:0">Backtest: spread edges of this size have hit about 49% ATS out of sample (break-even 52.4%). Research picks until the live record says otherwise.</p></div>`;

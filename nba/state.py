@@ -65,6 +65,10 @@ MIN_ALPHA = 0.30        # expected-minutes EWMA: reacts within ~3 games to a rol
 TEAM_ALPHA = 0.10       # team style/unit EWMA: half-life ~7 games; faster windows helped totals (corr .34 vs .33) at no margin cost
 LEAGUE_ALPHA = 0.01     # league environment drifts slowly (per team-game)
 SEASON_REGRESS = 1 / 3  # team EWMAs regress 1/3 to the league each October
+# First game back from an absence: minutes vs the pre-absence EWMA, by team games missed (all
+# player-games 2016-26 with a 20+ min EWMA: 1 missed .977, 2-3 .931, 4-7 .889, 8-15 .817, 16+ .748;
+# back to ~.99 by the 4th game, which the minutes EWMA itself picks up).
+RETURN_MIN_FACTOR = ((16, 0.75), (8, 0.82), (4, 0.89), (2, 0.93), (1, 0.98))
 NEW_PLAYER_MIN = 12.0   # expected minutes for a player with no history (debut / call-up)
 
 
@@ -132,6 +136,7 @@ class League:
         self.gp = defaultdict(int)          # team -> games this season
         self.talent_ewm = {}                # team -> EWMA of its available talent
         self.val_ewm = {}                   # team -> EWMA of its available value (see `value`)
+        self.p_gp = {}                      # player -> (team, season, team games played after his last game)
         self.rapm = {}                      # player -> plus-minus rating, refit monthly (nba/rapm.py)
         self.season = None
 
@@ -173,7 +178,7 @@ class League:
         (a questionable player counts for that share of his expected minutes)."""
         if not isinstance(avail, dict):
             avail = {p: 1.0 for p in avail}
-        mins = {p: self.p_min.get(p, NEW_PLAYER_MIN) * pr for p, pr in avail.items() if pr > 0}
+        mins = {p: self.exp_min(p, NEW_PLAYER_MIN) * pr for p, pr in avail.items() if pr > 0}
         tot = sum(mins.values()) or 1.0
         scale = 240.0 / tot
         out = {"talent": 0.0, **{f"t_{r}": 0.0 for r in ROLES}, **{f"m_{r}": 0.0 for r in ROLES}}
@@ -188,6 +193,19 @@ class League:
             out[f"m_{role}"] += m
         return out
 
+    def missed(self, p) -> int:
+        """Team games this player's team has played since his last appearance (this season)."""
+        x = getattr(self, "p_gp", {}).get(p)          # state pickled before 2026-12-02 lacks it
+        if not x or x[0] != self.p_team.get(p) or x[1] != self.season:
+            return 0
+        return max(0, self.gp[x[0]] - x[2])
+
+    def exp_min(self, p, default: float = 0.0) -> float:
+        """Expected minutes when active, cut on the first game back from an absence (minutes limit)."""
+        m = self.p_min.get(p, default)
+        k = self.missed(p)
+        return m * next((f for lo, f in RETURN_MIN_FACTOR if k >= lo), 1.0)
+
     def value(self, avail) -> float:
         """Points-scale value of who is available: sum over players of expected-minutes share
         x (impact36 - replacement), NOT re-spread to 240. `squad` re-spreads the minutes, so a
@@ -195,7 +213,7 @@ class League:
         this keeps the star's absence as a hole, the way a line moves."""
         if not isinstance(avail, dict):
             avail = {p: 1.0 for p in avail}
-        return sum(min(VAL_MAX_MIN, self.p_min.get(p, 0.0)) / 48.0 * pr * (self.rating(p) - REPL_36)
+        return sum(min(VAL_MAX_MIN, self.exp_min(p)) / 48.0 * pr * (self.rating(p) - REPL_36)
                    for p, pr in avail.items() if pr > 0)
 
     def rapm_value(self, avail) -> float:
@@ -204,7 +222,7 @@ class League:
         if not isinstance(avail, dict):
             avail = {p: 1.0 for p in avail}
         r = getattr(self, "rapm", {})                    # state pickled before 2026-12-02 lacks it
-        return sum(min(VAL_MAX_MIN, self.p_min.get(p, 0.0)) / 48.0 * pr * r.get(str(p), 0.0)
+        return sum(min(VAL_MAX_MIN, self.exp_min(p)) / 48.0 * pr * r.get(str(p), 0.0)
                    for p, pr in avail.items() if pr > 0)
 
     # ── features for one game, BEFORE it is played ───────────────────
@@ -359,6 +377,7 @@ class League:
             prev = self.p_min.get(pid)
             self.p_min[pid] = r.min if prev is None else prev + MIN_ALPHA * (r.min - prev)
             self.p_last[pid] = d
+            self.p_gp[pid] = (r.team, self.season, self.gp[r.team] + 1)
             c = self.p_cum[pid]
             for k in ("min", "reb", "blk", "ast", "fga", "fg3a"):
                 c[k] += getattr(r, k)

@@ -124,7 +124,8 @@ def project_team(L, team: str, probs: dict, team_pts: float, game_pace: float, a
     player promoted into the five for an injured starter plays starter minutes)."""
     rates, lg = _rates(asof)
     st = set(starters or [])
-    exp = {p: (max(L.p_min.get(p, 0.0), STARTER_MIN) if p in st else L.p_min.get(p, 0.0)) * pr
+    em = getattr(L, "exp_min", lambda p: L.p_min.get(p, 0.0))     # minutes limit on a return
+    exp = {p: (max(em(p), STARTER_MIN) if p in st else em(p)) * pr
            for p, pr in probs.items()}
     mins = _spread_minutes(exp)
     rows = []

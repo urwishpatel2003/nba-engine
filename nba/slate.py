@@ -231,24 +231,47 @@ def build_board(day, L, eng, sched: list[dict], inj: pd.DataFrame, odds: dict, b
             line = sp if edge > 0 else -sp
             row.update({"edge": round(edge, 1), "pick_side": side, "pick_line": line,
                         "pick_flag": abs(edge) >= MIN_EDGE_SPREAD,
-                        "edge_hist": _hit_rate((backtest or {}).get("ats"), edge)})
+                        "edge_hist": _hit_rate((backtest or {}).get("ats"), edge),
+                        "band_hit": round(band_hit((backtest or {}).get("ats"), edge), 3)})
         if tl is not None:
             te = pt - tl
             row.update({"t_edge": round(te, 1), "pick_total": "OVER" if te > 0 else "UNDER",
                         "total_flag": abs(te) >= MIN_EDGE_TOTAL,
-                        "t_edge_hist": _hit_rate((backtest or {}).get("ou"), te)})
+                        "t_edge_hist": _hit_rate((backtest or {}).get("ou"), te),
+                        "t_band_hit": round(band_hit((backtest or {}).get("ou"), te), 3)})
         games.append(row)
-    rank_picks(games, day)
+    rank_picks(games, day, backtest)
     games.sort(key=lambda r: (r.get("tip_utc") or "", r["home"]))
     return {"date": day, "games": games, "built_at": pd.Timestamp.now(tz="UTC").isoformat(),
             "odds_fetched_at": odds.get("fetched_at"), "odds_remaining": odds.get("remaining"),
             "min_edge_spread": MIN_EDGE_SPREAD, "min_edge_total": MIN_EDGE_TOTAL}
 
 
-def rank_picks(games: list, day: str):
+PICK_MIN_EDGE = 1.0    # a Top Pick needs at least a 1-pt lean (the 0-1 band is a coin flip by construction)
+PICK_PRIOR_N = 200     # band hit rates shrink to 50% with this many pseudo-games (a 30-game band barely moves)
+
+
+def band_hit(table: list | None, edge: float) -> float:
+    """Backtest hit rate of the |edge| BAND this edge falls in (the backtest table is cumulative,
+    edge >= lo; differencing gives each band), shrunk to 50%. Used to rank Top Picks: in the
+    walk-forward the 3-5 pt band covered more often than 5+ (big edges are often a model miss)."""
+    rows = sorted(table or [], key=lambda r: r["min_edge"])
+    for i, r in enumerate(rows):
+        hi = rows[i + 1] if i + 1 < len(rows) else None
+        if hi is None or abs(edge) < hi["min_edge"]:
+            if abs(edge) < r["min_edge"]:
+                return 0.5
+            n = r["n"] - (hi["n"] if hi else 0)
+            w = r["n"] * r["hit"] - (hi["n"] * hi["hit"] if hi else 0)
+            return (w + 0.5 * PICK_PRIOR_N) / (n + PICK_PRIOR_N)
+    return 0.5
+
+
+def rank_picks(games: list, day: str, backtest: dict | None = None):
     """Daily Top Picks. A pick locks with its game at tip: games already frozen in the ledger
-    keep the rank they had (or none), and only the slots they don't hold are filled, by |edge|,
-    from games that haven't started. So an early tip can't be re-ranked away afterwards, and a
+    keep the rank they had (or none), and only the slots they don't hold are filled from games that
+    haven't started (|edge| >= PICK_MIN_EDGE), ranked by the backtest hit rate of their edge band
+    (`band_hit`), then |edge|. So an early tip can't be re-ranked away afterwards, and a
     day never has more than TOP_ATS / TOP_OU picks."""
     from nba import ledger
     led = ledger.load()
@@ -265,12 +288,13 @@ def rank_picks(games: list, day: str):
                     held.add(g[rcol])
         free = [k for k in range(1, n + 1) if k not in held]
         cand = sorted((g for g in games if str(g["game_id"]) not in frozen and g.get(ecol) is not None
+                       and abs(g[ecol]) >= PICK_MIN_EDGE
                        and g.get("status") in (None, "STATUS_SCHEDULED")),
-                      key=lambda g: -abs(g[ecol]))
+                      key=lambda g: (-band_hit((backtest or {}).get(kind), g[ecol]), -abs(g[ecol])))
         for g in games:
             if str(g["game_id"]) not in frozen:
                 g[rcol] = None
-        # fill the free slots in edge order (a later tip with a bigger edge outranks an earlier one)
+        # fill the free slots in rank order (a later tip can outrank an earlier one)
         for slot, g in zip(free, cand):
             g[rcol] = slot
 

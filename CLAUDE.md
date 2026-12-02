@@ -120,6 +120,17 @@ prop lines, so the live ledger is the only test of edge. Cost: ~4 credits per ga
   Starters change availability (which the backtest models: who actually played) and box minutes
   (`STARTER_MIN`); they do not add a new model feature.
 
+## Minutes limits and Top Picks ranking (2026-12-02)
+
+- `League.exp_min`: a player's first game back from an absence is cut by team games missed
+  (`RETURN_MIN_FACTOR`, measured on all 2016-26 returns: 16+ missed plays 75% of his old minutes).
+  Feeds squad, value, rapm and the projected box. Backtest effect is ~0 (returns are rare); it is
+  there so a returning star's box and props are not priced at full minutes.
+- Top Picks (`rank_picks`) need |edge| >= 1 and are ranked by `band_hit`: the backtest hit rate of
+  the edge's band (differenced from the cumulative table), shrunk to 50% with 200 pseudo-games.
+  In the walk-forward the 3-5 pt ATS band covered ~52% and 5-7 ~46%, so bigger is not better.
+  Totals bands are all at or below 50%: the model total does not beat the market total.
+
 ## Spread convention (do not get this wrong)
 
 `spread_home` = the HOME team's own line, **negative = home favored** (ESPN and Odds API

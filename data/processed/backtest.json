@@ -36,58 +36,58 @@
   {
    "min_edge": 0,
    "n": 9857,
-   "hit": 0.5015,
-   "roi": -0.0426
+   "hit": 0.502,
+   "roi": -0.0417
   },
   {
    "min_edge": 1,
-   "n": 6245,
-   "hit": 0.5015,
-   "roi": -0.0426
+   "n": 6255,
+   "hit": 0.5022,
+   "roi": -0.0413
   },
   {
    "min_edge": 2,
-   "n": 3428,
-   "hit": 0.5053,
-   "roi": -0.0354
+   "n": 3431,
+   "hit": 0.506,
+   "roi": -0.034
   },
   {
    "min_edge": 3,
-   "n": 1615,
-   "hit": 0.5115,
-   "roi": -0.0236
+   "n": 1622,
+   "hit": 0.5136,
+   "roi": -0.0196
   },
   {
    "min_edge": 4,
-   "n": 671,
-   "hit": 0.5022,
-   "roi": -0.0412
+   "n": 665,
+   "hit": 0.4977,
+   "roi": -0.0498
   },
   {
    "min_edge": 5,
-   "n": 259,
-   "hit": 0.4749,
-   "roi": -0.0934
+   "n": 254,
+   "hit": 0.4646,
+   "roi": -0.1131
   },
   {
    "min_edge": 7,
-   "n": 32,
-   "hit": 0.5625,
-   "roi": 0.0739
+   "n": 30,
+   "hit": 0.5333,
+   "roi": 0.0182
   }
  ],
  "ou": [
   {
    "min_edge": 0,
    "n": 9887,
-   "hit": 0.4908,
-   "roi": -0.0629
+   "hit": 0.4909,
+   "roi": -0.0627
   },
   {
    "min_edge": 1,
-   "n": 8030,
-   "hit": 0.4883,
-   "roi": -0.0678
+   "n": 8027,
+   "hit": 0.4882,
+   "roi": -0.0679
   },
   {
    "min_edge": 2,
@@ -103,9 +103,9 @@
   },
   {
    "min_edge": 4,
-   "n": 3443,
-   "hit": 0.485,
-   "roi": -0.074
+   "n": 3442,
+   "hit": 0.4852,
+   "roi": -0.0737
   },
   {
    "min_edge": 5,
@@ -127,9 +127,9 @@
    "n": 917,
    "model_mae": 10.18,
    "market_mae": 10.03,
-   "ats_hit": 0.5094,
-   "ats_hit_edge3": 0.5528,
-   "n_edge3": 161,
+   "ats_hit": 0.5105,
+   "ats_hit_edge3": 0.5506,
+   "n_edge3": 158,
    "ou_hit": 0.49,
    "total_model_mae": 15.49,
    "total_market_mae": 14.72
@@ -139,9 +139,9 @@
    "n": 971,
    "model_mae": 9.95,
    "market_mae": 9.93,
-   "ats_hit": 0.5074,
-   "ats_hit_edge3": 0.5692,
-   "n_edge3": 130,
+   "ats_hit": 0.5137,
+   "ats_hit_edge3": 0.5672,
+   "n_edge3": 134,
    "ou_hit": 0.4969,
    "total_model_mae": 15.11,
    "total_market_mae": 14.7
@@ -151,9 +151,9 @@
    "n": 1168,
    "model_mae": 10.88,
    "market_mae": 10.77,
-   "ats_hit": 0.4948,
-   "ats_hit_edge3": 0.5216,
-   "n_edge3": 255,
+   "ats_hit": 0.4931,
+   "ats_hit_edge3": 0.5385,
+   "n_edge3": 260,
    "ou_hit": 0.4823,
    "total_model_mae": 14.82,
    "total_market_mae": 14.47
@@ -163,9 +163,9 @@
    "n": 1322,
    "model_mae": 10.89,
    "market_mae": 10.69,
-   "ats_hit": 0.4839,
-   "ats_hit_edge3": 0.4854,
-   "n_edge3": 171,
+   "ats_hit": 0.4877,
+   "ats_hit_edge3": 0.4798,
+   "n_edge3": 173,
    "ou_hit": 0.4851,
    "total_model_mae": 14.83,
    "total_market_mae": 14.15
@@ -175,10 +175,10 @@
    "n": 1320,
    "model_mae": 9.96,
    "market_mae": 9.82,
-   "ats_hit": 0.5108,
-   "ats_hit_edge3": 0.4854,
-   "n_edge3": 206,
-   "ou_hit": 0.4889,
+   "ats_hit": 0.5139,
+   "ats_hit_edge3": 0.5024,
+   "n_edge3": 211,
+   "ou_hit": 0.4896,
    "total_model_mae": 14.63,
    "total_market_mae": 14.13
   },
@@ -187,9 +187,9 @@
    "n": 1319,
    "model_mae": 10.88,
    "market_mae": 10.65,
-   "ats_hit": 0.4931,
-   "ats_hit_edge3": 0.4471,
-   "n_edge3": 170,
+   "ats_hit": 0.4908,
+   "ats_hit_edge3": 0.4379,
+   "n_edge3": 169,
    "ou_hit": 0.5053,
    "total_model_mae": 14.59,
    "total_market_mae": 14.13
@@ -199,9 +199,9 @@
    "n": 1320,
    "model_mae": 10.81,
    "market_mae": 10.64,
-   "ats_hit": 0.5091,
-   "ats_hit_edge3": 0.4793,
-   "n_edge3": 242,
+   "ats_hit": 0.5076,
+   "ats_hit_edge3": 0.475,
+   "n_edge3": 240,
    "ou_hit": 0.4962,
    "total_model_mae": 14.65,
    "total_market_mae": 14.13
@@ -211,9 +211,9 @@
    "n": 1317,
    "model_mae": 11.09,
    "market_mae": 11.0,
-   "ats_hit": 0.5057,
-   "ats_hit_edge3": 0.5314,
-   "n_edge3": 239,
+   "ats_hit": 0.5027,
+   "ats_hit_edge3": 0.5322,
+   "n_edge3": 233,
    "ou_hit": 0.4905,
    "total_model_mae": 15.02,
    "total_market_mae": 14.51
@@ -224,8 +224,8 @@
    "model_mae": 10.82,
    "market_mae": 10.8,
    "ats_hit": 0.505,
-   "ats_hit_edge3": 0.6829,
-   "n_edge3": 41,
+   "ats_hit_edge3": 0.6591,
+   "n_edge3": 44,
    "ou_hit": 0.4554,
    "total_model_mae": 14.92,
    "total_market_mae": 14.19
