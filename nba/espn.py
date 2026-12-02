@@ -60,17 +60,29 @@ def season_of(d) -> int:
 
 
 # ──── HTTP ───────────────────────────────────────────────────────────
+# ESPN's edge has started answering 403 to some cloud IPs (Railway, 2026-12-02 13:56 ET). The same
+# API is served on a second hostname; on a 403/429 try it before giving up.
+MIRRORS = {"https://site.api.espn.com/": "https://site.web.api.espn.com/"}
+
+
 def _get(url: str, params: dict | None = None, tries: int = 3) -> dict:
-    for t in range(tries):
-        try:
-            r = requests.get(url, params=params, headers=UA, timeout=20)
-            r.raise_for_status()
-            return r.json()
-        except Exception:
-            if t == tries - 1:
-                raise
-            time.sleep(1.0 + t)
-    return {}
+    urls = [url] + [url.replace(a, b, 1) for a, b in MIRRORS.items() if url.startswith(a)]
+    last = None
+    for u in urls:
+        for t in range(tries):
+            try:
+                r = requests.get(u, params=params, headers=UA, timeout=20)
+                if r.status_code in (403, 429):
+                    last = requests.HTTPError(f"{r.status_code} for {u}")
+                    break                                   # blocked: next host, don't hammer
+                r.raise_for_status()
+                return r.json()
+            except Exception as e:
+                last = e
+                if t == tries - 1:
+                    break
+                time.sleep(1.0 + t)
+    raise last
 
 
 # ──── line parsing ───────────────────────────────────────────────────

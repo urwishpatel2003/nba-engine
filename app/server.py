@@ -194,6 +194,10 @@ def _scheduler():
     daily = os.environ.get("REFRESH_DAILY", "1") == "1"
     last_full_day, last_light = None, 0.0
     time.sleep(20)
+    try:
+        pipeline.summary()                          # yesterday + today into the logs on every boot
+    except Exception as e:
+        pipeline.log(f"summary failed: {e}")
     lineup_every = int(os.environ.get("LINEUP_REFRESH_MIN", "10"))
     last_lineup = 0.0
     if daily and not (PROC / "state.pkl").exists():

@@ -8,3 +8,4 @@ data/processed/*
 !data/processed/backtest.json
 !data/processed/model.json
 !data/processed/props_model.json
+!data/processed/rapm_cache.pkl

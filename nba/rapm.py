@@ -64,12 +64,23 @@ class Rapm:
         self.y = p["pm"].values.astype(float)
         self.dates = pd.to_datetime(p["date"]).values
 
-    def fit(self, before) -> dict:
-        """Ratings from games strictly before `before` (point in time)."""
+    def fit(self, before, cache: dict | None = None) -> dict:
+        """Ratings from games strictly before `before` (point in time). `cache` (keyed by date and
+        the number of player-games in the window) skips refits whose data has not changed: a past
+        month's fit never changes, so the daily rebuild only refits the current month."""
         t = np.datetime64(pd.Timestamp(before))
         m = (self.dates < t) & (self.dates >= t - np.timedelta64(WINDOW_DAYS, "D"))
         if m.sum() < 1000:
             return {}
+        key = (str(pd.Timestamp(before).date()), int(m.sum()), LAM, HALF_DAYS)
+        if cache is not None and key in cache:
+            return cache[key]
+        out = self._solve(t, m)
+        if cache is not None:
+            cache[key] = out
+        return out
+
+    def _solve(self, t, m) -> dict:
         age = (t - self.dates[m]) / np.timedelta64(1, "D")
         w = 0.5 ** (age / HALF_DAYS) / 5.0           # five plus-minus rows per team-game: one game's worth
         Xm = self.X[m]

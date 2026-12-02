@@ -101,12 +101,13 @@ function gameCard(g,b){
     <div class="gc-row"><span>Win prob</span><b>${g.away} ${ap}% · ${g.home} ${hp}%</b></div>
     <div class="gc-row"><span>Model line</span><b>${fav} -${Math.abs(g.pred_margin).toFixed(1)}</b></div>
     <div class="gc-row"><span>Market${g.n_books?` · ${g.n_books} books`:''}</span><b>${mkt}</b></div>
-    ${g.edge!=null?`<div class="gc-edge"><span>Lean · edge</span><b>${g.pick_side} ${sg(g.pick_line)} · ${sg(g.edge)}</b></div>`:''}
-    <div class="gc-row"><span>Total · model / market</span><b>${f1(g.pred_total)} / ${f1(g.total_line)}${g.pick_total&&g.total_line!=null?` · ${g.pick_total}`:''}</b></div>
+    ${g.edge!=null?`<div class="gc-edge"><span>ATS lean · edge</span><b>${g.pick_side} ${sg(g.pick_line)} · ${sg(g.edge)}</b></div>`:''}
+    <div class="gc-row"><span>Total · model / market</span><b>${f1(g.pred_total)} / ${f1(g.total_line)}</b></div>
+    ${g.t_edge!=null&&g.pick_total?`<div class="gc-edge"><span>O/U lean · edge</span><b>${g.pick_total} ${f1(g.total_line)} · ${sg(g.t_edge)}</b></div>`:''}
     ${oh.length||oa.length?`<div class="gc-row"><span>⚕ Out</span><b style="text-align:right">${[[g.away,oa],[g.home,oh]].filter(x=>x[1].length).map(x=>x[0]+': '+x[1].join(', ')).join(' · ')}</b></div>`:''}
     <div class="gc-row"><span>Lineups</span><b>${g.away} ${lst(l.away)} · ${g.home} ${lst(l.home)}</b></div>
     ${fr}
-    <div class="gc-row" style="margin-top:6px"><span class="muted">${g.band_hit!=null?`edges this size: ${pct(g.band_hit)} ATS in backtest`:''}</span><span class="acc">details ›</span></div>
+    <div class="gc-row" style="margin-top:6px"><span class="muted">${[g.band_hit!=null?`ATS edges this size: ${pct(g.band_hit)}`:'',g.t_band_hit!=null?`O/U: ${pct(g.t_band_hit)}`:''].filter(Boolean).join(' · ')}${g.band_hit!=null||g.t_band_hit!=null?' in backtest':''}</span><span class="acc">details ›</span></div>
   </div>`;
 }
 async function slate(day){

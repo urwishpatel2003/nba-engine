@@ -106,6 +106,24 @@ def stat_role(pos: str, cum: dict) -> str:
     return r
 
 
+_ROW_TYPES = {}
+
+
+def _rows(df: pd.DataFrame) -> list:
+    """Rows as namedtuples, built column-wise. pandas 3's itertuples indexes every cell
+    (~30x slower); on Railway's CPU that took the daily rebuild from minutes to ~50."""
+    if isinstance(df, list):                         # already rows (state.build passes them)
+        return df
+    if df is None or not len(df):
+        return []
+    cols = tuple(df.columns)
+    T = _ROW_TYPES.get(cols)
+    if T is None:
+        from collections import namedtuple
+        T = _ROW_TYPES[cols] = namedtuple("Row", cols, rename=True)
+    return [T(*v) for v in zip(*(df[c].tolist() for c in cols))]
+
+
 def _fdict():
     return defaultdict(float)
 
@@ -304,16 +322,18 @@ class League:
                     "blkr": dstat[o]["blk"] / max(1, fga - g[f"{s}_fg3a"]),   # its 2s that got blocked
                     "stlr": dstat[o]["stl"] / poss}                           # its possessions stolen
         tm = {"home": H, "away": A}
-        dstat = {}
-        for side in ("home", "away"):
-            q = pl[(pl.team == tm[side]) & (pl["min"] > 0)] if len(pl) else pl
-            dstat[side] = {"blk": float(q["blk"].sum()) if len(q) else 0.0,
-                           "stl": float(q["stl"].sum()) if len(q) else 0.0}
+        dstat = {side: {"blk": 0.0, "stl": 0.0} for side in ("home", "away")}
+        side_of = {H: "home", A: "away"}
+        rows = _rows(pl)
+        for r in rows:
+            if r.team in side_of and r.min > 0:
+                dstat[side_of[r.team]]["blk"] += float(r.blk)
+                dstat[side_of[r.team]]["stl"] += float(r.stl)
         fh, fa = ff("home", "away"), ff("away", "home")
 
         # role points per 100 possessions
         rp = {H: defaultdict(float), A: defaultdict(float)}
-        for r in pl.itertuples(index=False):
+        for r in rows:
             if r.team in rp and r.min > 0:
                 rp[r.team][self.role(r.player_id)] += r.pts
         for t in rp:
@@ -361,7 +381,7 @@ class League:
 
         # players
         imp = []
-        for r in pl.itertuples(index=False):
+        for r in _rows(pl):
             pid = r.player_id
             self.p_name[pid] = r.name
             if r.pos:
@@ -449,25 +469,34 @@ def build(games=None, players=None, lines=None, return_state=False):
     games = games.assign(neutral=games["neutral"].fillna(0).astype(int)
                          | games["date"].between("2020-07-30", "2020-10-12").astype(int))
     games = repair_box(games, players)
-    by_game = {k: v for k, v in players.groupby("game_id", sort=False)}
+    allrows = _rows(players)
+    by_game = defaultdict(list)
+    for r in allrows:
+        by_game[r.game_id].append(r)
     L = League()
     from nba.rapm import Rapm
     R = Rapm(games, players)
+    import pickle
+    cpath = PROC / "rapm_cache.pkl"                    # monthly fits are reused across daily rebuilds
+    try:
+        rcache = pickle.loads(cpath.read_bytes()) if cpath.exists() else {}
+    except Exception:
+        rcache = {}
     feats = []
     month = None
     for d, day in games.groupby("date", sort=True):
         if d[:7] != month:                              # plus-minus ratings refit monthly, games before d
             month = d[:7]
-            L.rapm = R.fit(d)
+            L.rapm = R.fit(d, rcache)
         season = int(day["season"].iloc[0])
         if season != L.season:
             L.new_season(season)
         pending = []
         for g in day.to_dict("records"):
-            pl = by_game.get(g["game_id"], pd.DataFrame(columns=players.columns))
-            act = pl[(pl["dnp"] == 0) & (pl["min"] > 0)]
-            av_h = act[act.team == g["home"]]["player_id"].tolist()
-            av_a = act[act.team == g["away"]]["player_id"].tolist()
+            pl = by_game.get(g["game_id"], [])
+            act = [r for r in pl if r.dnp == 0 and r.min > 0]
+            av_h = [r.player_id for r in act if r.team == g["home"]]
+            av_a = [r.player_id for r in act if r.team == g["away"]]
             f = L.snapshot(g, av_h, av_a)
             f.update({"home_pts": g["home_pts"], "away_pts": g["away_pts"], "season_type": g["season_type"]})
             feats.append(f)
@@ -476,6 +505,10 @@ def build(games=None, players=None, lines=None, return_state=False):
         for g, pl, tal, val in pending:                 # results land only after the whole day
             L.update(g, pl, tal, val)
     L.rapm = R.fit(pd.Timestamp(games["date"].max()) + pd.Timedelta(days=1))   # live: every final so far
+    try:
+        cpath.write_bytes(pickle.dumps(rcache))
+    except Exception as e:
+        print(f"rapm cache not saved: {e}", flush=True)
     F = pd.DataFrame(feats)
     F = F.merge(lines[["game_id", "spread_home", "total_line", "line_source"]], on="game_id", how="left")
     F["margin"] = F["home_pts"] - F["away_pts"]

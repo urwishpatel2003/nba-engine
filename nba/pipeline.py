@@ -61,6 +61,34 @@ def load_artifacts(force=False):
     return _CACHE["L"], _CACHE["eng"], _CACHE["bt"]
 
 
+def summary():
+    """Plain-text daily report into the logs (readable from Railway when the site is not):
+    yesterday's graded leans and the running records, then today's Top Picks and leans."""
+    from nba.slate import load_board
+    try:
+        r = ledger.grade()
+        fmt = lambda k: (lambda v: f"{v.get('w', 0)}-{v.get('l', 0)}" + (f" ({v['units']:+.1f}u)" if v.get("units") is not None else ""))(r.get(k) or {})
+        log(f"SUMMARY records  Top ATS {fmt('top_ats')} | Top totals {fmt('top_ou')} | all ATS {fmt('ats_all')} | all O/U {fmt('ou_all')}")
+        y = (today_et() - timedelta(days=1)).strftime("%Y-%m-%d")
+        for x in [x for x in r.get("rows", []) if x["date"] == y]:
+            res = lambda w: "push" if w is None else ("W" if w else "L")
+            top = ("ATS#%d " % x["ats_rank"] if x.get("ats_rank") else "") + ("OU#%d " % x["ou_rank"] if x.get("ou_rank") else "")
+            log(f"SUMMARY {y} {x['away']}@{x['home']} {x['away_pts']}-{x['home_pts']}  {top}"
+                f"{x.get('pick_side')} {x.get('pick_line')} (edge {x.get('edge')}) {res(x.get('ats_win'))}  "
+                f"{x.get('pick_total')} {x.get('total_line')} (edge {x.get('t_edge')}) {res(x.get('ou_win'))}")
+    except Exception as e:
+        log(f"SUMMARY record failed: {e}")
+    for d in (today_et(), today_et() + timedelta(days=1)):
+        b = load_board(d)
+        if not b:
+            continue
+        for g in sorted(b["games"], key=lambda g: (g.get("ats_rank") or 9, g.get("ou_rank") or 9)):
+            top = ("ATS#%d " % g["ats_rank"] if g.get("ats_rank") else "") + ("OU#%d " % g["ou_rank"] if g.get("ou_rank") else "")
+            log(f"SUMMARY {b['date']} {g['away']}@{g['home']} tip {str(g.get('tip_utc'))[11:16]}Z  {top}"
+                f"proj {g.get('pred_away')}-{g.get('pred_home')}  spread {g.get('spread_home')} edge {g.get('edge')} -> {g.get('pick_side')}  "
+                f"total {g.get('total_line')} model {g.get('pred_total')} edge {g.get('t_edge')} -> {g.get('pick_total')}")
+
+
 def full_refresh(fetch=True):
     from nba.state import build
     from nba.model import Engine
@@ -91,6 +119,7 @@ def full_refresh(fetch=True):
     log(f"backtest: {rep['n_games']} games, ATS {rep['ats'][0]['hit']:.3f}, margin MAE {rep['margin']['model_mae']} vs mkt {rep['margin']['market_mae']}")
     load_artifacts(force=True)
     STATUS["last_full"] = pd.Timestamp.now(tz=TZ).isoformat()
+    summary()
 
 
 def _props_odds() -> dict:
@@ -114,6 +143,33 @@ def _props_odds() -> dict:
         log(f"props fetch failed: {e}")
         pr = props_mod.cached()
     return pr
+
+
+def _sched_from_board(d) -> list:
+    """ESPN unreachable: rebuild the day's schedule from the last saved board, so odds keep
+    flowing into it. Status comes from the tip time (a game past tip counts as started and stays
+    locked), scores stay as last seen."""
+    from nba.slate import load_board
+    b = load_board(d)
+    if not b:
+        return []
+    now = pd.Timestamp.now(tz="UTC")
+    out = []
+    for g in b.get("games", []):
+        tip = pd.Timestamp(g["tip_utc"]) if g.get("tip_utc") else None
+        if tip is not None and tip.tzinfo is None:
+            tip = tip.tz_localize("UTC")
+        st = g.get("status") or "STATUS_SCHEDULED"
+        if st == "STATUS_SCHEDULED" and tip is not None and now >= tip:
+            st = "STATUS_IN_PROGRESS"
+        t = g.get("teams") or {}
+        out.append({"game_id": g["game_id"], "tip_utc": g.get("tip_utc"), "status": st,
+                    "home": g["home"], "away": g["away"], "neutral": g.get("neutral", 0),
+                    "home_pts": g.get("home_pts"), "away_pts": g.get("away_pts"), "period": g.get("period"),
+                    "home_logo": (t.get("home") or {}).get("logo"), "away_logo": (t.get("away") or {}).get("logo"),
+                    "home_rec": (t.get("home") or {}).get("record"), "away_rec": (t.get("away") or {}).get("record"),
+                    "refs": g.get("refs", "")})
+    return out
 
 
 def _attach_refs(sched: list):
@@ -160,8 +216,11 @@ def light_refresh(days=None, fetch_odds=True):
         try:
             scheds[d] = espn.scoreboard(d)
         except Exception as e:
+            fb = _sched_from_board(d)
+            if fb:
+                scheds[d] = fb
             if d in days:
-                log(f"scoreboard {d.date()} failed: {e}")
+                log(f"scoreboard {d.date()} failed ({e}); {'using the saved board schedule' if fb else 'no saved board'}")
     upcoming = [g for v in scheds.values() for g in v]
     pr = _props_odds()
     for d in days:
