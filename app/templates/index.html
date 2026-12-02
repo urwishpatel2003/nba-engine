@@ -122,10 +122,10 @@ async function slate(day){
   const ta=b.games.filter(g=>g.ats_rank).sort((x,y)=>x.ats_rank-y.ats_rank), to=b.games.filter(g=>g.ou_rank).sort((x,y)=>x.ou_rank-y.ou_rank);
   if(ta.length||to.length){
     const chip=(g,txt,e)=>`<a class="tp" href="#/game/${g.game_id}/${b.date}"><img src="${(g.teams&&g.teams.home&&g.teams.home.logo)||logo(g.home)}" onerror="this.style.display='none'"><span>${txt}</span><span class="muted">${g.away} @ ${g.home} · edge ${sg(e)}</span></a>`;
-    h+=`<div class="card"><h2 style="margin:0 0 8px">🔥 Top Picks <span class="note">${ta.length} spread and ${to.length} total leans (1+ pt), ranked by how often edges that size hit in the backtest · each locks at its game's tip · graded separately on the Record page</span></h2>
-      <div class="tps"><div><h3>ATS</h3>${ta.map(g=>chip(g,`#${g.ats_rank} ${g.pick_side} ${sg(g.pick_line)}`,g.edge)).join('')||'<div class="muted">no lines yet</div>'}</div>
-      <div><h3>Totals</h3>${to.map(g=>chip(g,`#${g.ou_rank} ${g.pick_total} ${f1(g.total_line)}`,g.t_edge)).join('')||'<div class="muted">no lines yet</div>'}</div></div>
-      <p class="note" style="margin-bottom:0">Backtest: spread edges of this size have hit about 49% ATS out of sample (break-even 52.4%). Research picks until the live record says otherwise.</p></div>`;
+    h+=`<div class="card"><h2 style="margin:0 0 8px">🔥 Top Picks <span class="note">spread edges of ${f1(b.min_edge_spread)}+ and total edges of ${f1(b.min_edge_total)}+ only (up to 3 each, biggest first) · each locks at its game's tip · graded separately on the Record page</span></h2>
+      <div class="tps"><div><h3>ATS</h3>${ta.map(g=>chip(g,`#${g.ats_rank} ${g.pick_side} ${sg(g.pick_line)}`,g.edge)).join('')||`<div class="muted">no spread edge of ${f1(b.min_edge_spread)}+ today</div>`}</div>
+      <div><h3>Totals</h3>${to.map(g=>chip(g,`#${g.ou_rank} ${g.pick_total} ${f1(g.total_line)}`,g.t_edge)).join('')||`<div class="muted">no total edge of ${f1(b.min_edge_total)}+ today</div>`}</div></div>
+      <p class="note" style="margin-bottom:0">Backtest (out of sample, 2018-19 on): spread edges of 4+ hit 49.8% ATS and total edges of 7+ hit 49.9% (break-even 52.4%). Research picks until the live record says otherwise.</p></div>`;
   }
   h+=`<div class="sched">${b.games.map(g=>gameCard(g,b)).join('')}</div>`;
   h+=`<div id="slTable" style="display:none;margin-top:14px"><div class="card scroll"><table><tr><th>Game</th><th>Tip</th><th>Model</th><th>Fair line</th><th>Market</th><th>Edge</th><th>Lean</th><th>Model total</th><th>Market</th><th>Edge</th><th>Lean</th><th>Edge history*</th></tr>`;

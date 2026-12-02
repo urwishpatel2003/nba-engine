@@ -126,10 +126,11 @@ prop lines, so the live ledger is the only test of edge. Cost: ~4 credits per ga
   (`RETURN_MIN_FACTOR`, measured on all 2016-26 returns: 16+ missed plays 75% of his old minutes).
   Feeds squad, value, rapm and the projected box. Backtest effect is ~0 (returns are rare); it is
   there so a returning star's box and props are not priced at full minutes.
-- Top Picks (`rank_picks`) need |edge| >= 1 and are ranked by `band_hit`: the backtest hit rate of
-  the edge's band (differenced from the cumulative table), shrunk to 50% with 200 pseudo-games.
-  In the walk-forward the 3-5 pt ATS band covered ~52% and 5-7 ~46%, so bigger is not better.
-  Totals bands are all at or below 50%: the model total does not beat the market total.
+- Top Picks (`rank_picks`): only spread edges >= `MIN_EDGE_SPREAD` (4) and total edges >=
+  `MIN_EDGE_TOTAL` (7), Uvi's rule; up to 3 each, biggest |edge| first, locked at tip. Days with
+  no qualifying edge have no Top Picks. `band_hit` (the backtest hit rate of the edge's band) is
+  shown on the cards: in the walk-forward the 3-5 pt ATS band covered ~52% and 5-7 ~46%, and the
+  totals bands are all at or below 50%.
 
 ## Spread convention (do not get this wrong)
 

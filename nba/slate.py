@@ -30,8 +30,8 @@ from nba.espn import season_of
 from nba.state import ROLES, STYLE_KEYS
 from nba.teams import TEAMS
 
-TOP_ATS = 3            # daily Top Picks: the N biggest spread edges ...
-TOP_OU = 3             # ... and the N biggest total edges (ranked by |edge|; needs a market line)
+TOP_ATS = 3            # daily Top Picks: at most N spread edges >= MIN_EDGE_SPREAD ...
+TOP_OU = 3             # ... and N total edges >= MIN_EDGE_TOTAL (biggest |edge| first; needs a line)
 MIN_EDGE_SPREAD = 4.0
 MIN_EDGE_TOTAL = 7.0
 RETURN_MIN = 8.0       # a returning player must have been a real rotation piece (exp. minutes)
@@ -248,7 +248,6 @@ def build_board(day, L, eng, sched: list[dict], inj: pd.DataFrame, odds: dict, b
             "min_edge_spread": MIN_EDGE_SPREAD, "min_edge_total": MIN_EDGE_TOTAL}
 
 
-PICK_MIN_EDGE = 1.0    # a Top Pick needs at least a 1-pt lean (the 0-1 band is a coin flip by construction)
 PICK_PRIOR_N = 200     # band hit rates shrink to 50% with this many pseudo-games (a 30-game band barely moves)
 
 
@@ -271,8 +270,8 @@ def band_hit(table: list | None, edge: float) -> float:
 def rank_picks(games: list, day: str, backtest: dict | None = None):
     """Daily Top Picks. A pick locks with its game at tip: games already frozen in the ledger
     keep the rank they had (or none), and only the slots they don't hold are filled from games that
-    haven't started (|edge| >= PICK_MIN_EDGE), ranked by the backtest hit rate of their edge band
-    (`band_hit`), then |edge|. So an early tip can't be re-ranked away afterwards, and a
+    haven't started and clear the lean floor (spread edge >= MIN_EDGE_SPREAD, total edge >=
+    MIN_EDGE_TOTAL; Uvi's rule, 2026-12-01), biggest |edge| first. So an early tip can't be re-ranked away afterwards, and a
     day never has more than TOP_ATS / TOP_OU picks."""
     from nba import ledger
     led = ledger.load()
@@ -289,9 +288,9 @@ def rank_picks(games: list, day: str, backtest: dict | None = None):
                     held.add(g[rcol])
         free = [k for k in range(1, n + 1) if k not in held]
         cand = sorted((g for g in games if str(g["game_id"]) not in frozen and g.get(ecol) is not None
-                       and abs(g[ecol]) >= PICK_MIN_EDGE
+                       and abs(g[ecol]) >= (MIN_EDGE_SPREAD if kind == "ats" else MIN_EDGE_TOTAL)
                        and g.get("status") in (None, "STATUS_SCHEDULED")),
-                      key=lambda g: (-band_hit((backtest or {}).get(kind), g[ecol]), -abs(g[ecol])))
+                      key=lambda g: -abs(g[ecol]))
         for g in games:
             if str(g["game_id"]) not in frozen:
                 g[rcol] = None
