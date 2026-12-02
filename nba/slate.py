@@ -35,6 +35,7 @@ TOP_OU = 3             # ... and the N biggest total edges (ranked by |edge|; ne
 MIN_EDGE_SPREAD = 4.0
 MIN_EDGE_TOTAL = 7.0
 RETURN_MIN = 8.0       # a returning player must have been a real rotation piece (exp. minutes)
+LIVE_OK = (None, "STATUS_SCHEDULED", "STATUS_POSTPONED")   # statuses that are still priced live
 RETURN_P = 0.75        # depth-chart starter back from injury, no status listed: likely, not sure
 MARGIN_SD = 13.4       # sd of actual - predicted margin out of sample (MAE 10.7 x 1.25)
 STATUS_P = {"out": 0.0, "suspended": 0.0, "doubtful": 0.25, "questionable": 0.6,
@@ -167,10 +168,19 @@ def build_board(day, L, eng, sched: list[dict], inj: pd.DataFrame, odds: dict, b
     except Exception as e:
         print(f"schedule spots failed: {e}", flush=True)
         spots = {}
+    # A game's number locks at tip: once it has started, keep the row from the last board built
+    # before (the closing line and the pre-tip projection) and only update the live score. Without
+    # this every refresh / redeploy re-priced started games off in-play odds and the refit model.
+    prev = {str(r["game_id"]): r for r in ((load_board(day) or {}).get("games") or [])}
     games = []
     for g in sched:
         H, A = g["home"], g["away"]
         if H not in TEAMS or A not in TEAMS:
+            continue
+        old = prev.get(str(g["game_id"]))
+        if old is not None and g.get("status") not in LIVE_OK:
+            games.append({**old, **{k: g.get(k) for k in ("status", "home_pts", "away_pts", "period")},
+                          "locked": True})
             continue
         lu = (lineups or {}).get(str(g["game_id"]), {})
         ph, nh = availability(L, H, day, inj, lu.get(H))

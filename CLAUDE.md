@@ -136,6 +136,9 @@ then quote those seasons — any new feature must improve the walk-forward numbe
 - **ESPN projection providers** (accuscore, betegy, numberfire) appear next to sportsbooks in
   odds lists; `MODEL_PROVIDERS` excludes them from the market median.
 - **All-Star / exhibition games** are dropped (`nba.teams.is_nba`).
+- **Numbers lock at tip**: `build_board` copies a started game's row from the last saved board
+  (`locked`) and only updates the score. The Odds API serves in-play lines and the model is refit
+  on every deploy, so re-pricing started games made their edges drift. The ledger froze them already.
 - **Odds API credits**: each light refresh = 1 call x 3 markets = 3 credits; props ~4 per game per pull.
 
 ## Hosting (Railway)
