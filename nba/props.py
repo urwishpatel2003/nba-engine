@@ -87,6 +87,13 @@ def _ip(price) -> float:
     return 100 / (price + 100) if price > 0 else -price / (-price + 100)
 
 
+def _american(p: float) -> float:
+    """Implied probability -> American odds. Medians are taken on probabilities: the median of
+    -105 and +105 as prices is 0, which is not a price."""
+    p = float(p)
+    return round(-100 * p / (1 - p)) if p >= 0.5 else round(100 * (1 - p) / p)
+
+
 def parse(ev: dict) -> list:
     """-> [{player, stat, line, p_over_book, best_over, best_under, n_books}] (consensus line)."""
     rows = {}
@@ -111,8 +118,8 @@ def parse(ev: dict) -> list:
         bo = max(qs, key=lambda q: (-q["line"], q["over"]))                             # lowest line, best price
         bu = max(qs, key=lambda q: (q["line"], q["under"]))
         out.append({"player": player, "stat": stat, "line": line, "p_over_book": float(np.median(po)),
-                    "med_over": float(np.median([q["over"] for q in on])),
-                    "med_under": float(np.median([q["under"] for q in on])),
+                    "med_over": _american(np.median([_ip(q["over"]) for q in on])),
+                    "med_under": _american(np.median([_ip(q["under"]) for q in on])),
                     "n_books": len({q["book"] for q in qs}),
                     "best_over": {"line": bo["line"], "price": bo["over"], "book": bo["book"]},
                     "best_under": {"line": bu["line"], "price": bu["under"], "book": bu["book"]}})

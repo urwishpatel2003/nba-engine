@@ -135,6 +135,16 @@ TOTAL budget across restarts, never below 6,000 credits left), resumes from
 `props_lines_done.json`, logs `PROPSBT` summary lines and the priced rows as `PROPSDUMP` gzip+base64
 chunks (the volume isn't reachable from outside). The full refresh re-grades it daily. Selecting
 the floor on the same sample is tuning: the both-halves rule is the guard; quote the live ledger.
+**Result (2026-12-02, 11,992 credits, 297 games 2023-10-24..2026-11-23, 17,592 lines at the
+close, graded at the median price)**: the closing line beats the projection (MAE pts 5.00 vs line
+4.84, reb 2.03 vs 1.98, ast 1.51 vs 1.49; threes 1.115 vs 1.138) even though the backtest knows who
+played. Every model side: ROI -4.3%. Overs lose at every edge (pts >= 0.10: 42%, -20%); unders are
+~break-even (all unders at >= 0.10: -1.0% ROI, n=2,294). The best band (threes UNDER >= 0.10,
++1.9% ROI, SE 4.2) is noise. Gate rule (both halves > 0 AND ROI > 1.28 SE) passes nothing, so there
+are NO best props. Blend fit: logit P(over) = 0.97 x book + 0.14 x model, so the model adds a
+little information, not a bettable edge. To earn best props the projection has to beat the close
+(minutes/usage when teammates sit, opponent defense), and be re-tested on these lines (free: they
+are stored on the volume).
 Cost: ~4 credits per game per live pull; `PROPS_REFRESH_MIN` (default 240, 0 = off) between 10:00
 and 22:00 ET.
 

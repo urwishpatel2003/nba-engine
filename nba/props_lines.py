@@ -50,6 +50,7 @@ GAMES_PER_DAY = 3
 CREDIT_FLOOR = 6000
 FLOORS = [0.04, 0.06, 0.08, 0.10, 0.12, 0.15, 0.20]
 MIN_N = 60
+Z_GATE = 1.28           # a band's ROI must clear 1.28 standard errors above zero (one-sided 90%)
 
 
 def _log(msg):
@@ -141,7 +142,11 @@ def _save(rows, done):
 
 # ──── backtest ───────────────────────────────────────────────────────
 def _units(price):
+    """Win per unit staked at American odds. Rows pulled before the parse fix stored medians of
+    raw prices, which can land inside (-100, 100) (median of -105 and +105 = 0): count those as
+    even money."""
     price = np.asarray(price, dtype=float)
+    price = np.where((price > -100) & (price < 100), 100.0, price)
     return np.where(price > 0, price / 100, 100 / np.abs(price))
 
 
@@ -174,9 +179,11 @@ def priced(P: pd.DataFrame | None = None) -> pd.DataFrame:
 
 
 def _rec(d):
-    return {"n": int(len(d)), "hit": round(float(d.win.mean()), 4) if len(d) else None,
-            "be": round(float(d.be.mean()), 4) if len(d) else None,
-            "roi": round(float(d.units.sum() / len(d)), 4) if len(d) else None}
+    n = len(d)
+    return {"n": int(n), "hit": round(float(d.win.mean()), 4) if n else None,
+            "be": round(float(d.be.mean()), 4) if n else None,
+            "roi": round(float(d.units.mean()), 4) if n else None,
+            "se": round(float(d.units.std() / np.sqrt(n)), 4) if n > 1 else None}
 
 
 def report(x: pd.DataFrame) -> dict:
@@ -194,9 +201,10 @@ def report(x: pd.DataFrame) -> dict:
             a, b = q[q.date < mid], q[q.date >= mid]
             rows.append({"floor": f, **_rec(q), "older": _rec(a), "newer": _rec(b)})
         out["bands"][f"{s}|{side}"] = rows
-        ok = [r["floor"] for r in rows
+        ok = [r["floor"] for r in rows                 # profitable in both halves AND clearly so overall
               if r["older"]["n"] >= MIN_N and r["newer"]["n"] >= MIN_N
-              and r["older"]["roi"] > 0 and r["newer"]["roi"] > 0]
+              and r["older"]["roi"] > 0 and r["newer"]["roi"] > 0
+              and r["roi"] > Z_GATE * r["se"]]
         if ok:
             out["gate"][f"{s}|{side}"] = min(ok)
     # how much of the model to trust next to the book: logit P = a + b*logit(book) + c*logit(model)
@@ -222,8 +230,11 @@ def run(budget: int | None = None, dump: bool | None = None):
     """Fetch (up to the budget), refit the projection calibration, price, report, set the gate."""
     from nba import props_backtest
     budget = int(os.environ.get("PROPS_HISTORY_CREDITS", "0")) if budget is None else budget
+    fetched = 0
     if budget > 0:
+        before = len(json.loads(DONE.read_text())["games"]) if DONE.exists() else 0
         r = fetch(budget)
+        fetched = r.get("games", 0) - before
         _log(f"props history fetch: {r}")
     if not HIST.exists():
         return None
@@ -236,9 +247,9 @@ def run(budget: int | None = None, dump: bool | None = None):
     for k, v in rep["mae"].items():
         _log(f"PROPSBT mae {k}: model {v['model']} line {v['line']} (n={v['n']})")
     for k, rows in rep["bands"].items():
-        _log(f"PROPSBT {k}: " + " | ".join(f">={r['floor']}: {r['n']} {r['hit']} roi {r['roi']}" for r in rows))
+        _log(f"PROPSBT {k}: " + " | ".join(f">={r['floor']}: {r['n']} {r['hit']} roi {r['roi']} (old {r['older']['roi']} new {r['newer']['roi']})" for r in rows))
     _log(f"PROPSBT gate {rep['gate']}")
-    if dump if dump is not None else budget > 0:
+    if dump if dump is not None else fetched > 0:
         dump_to_log(x)
     return rep
 
