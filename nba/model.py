@@ -44,7 +44,9 @@ STYLE_PPP = {"intercept": 0.291, "efg": 1.497, "tov": -1.218, "orb": 0.519, "ftr
 # `val` keeps the hole (~0.6 pt per unit, a 35-min star ~2-3 pts). `lost` (value missing vs the
 # team's recent norm) comes in with a small POSITIVE weight: recent team ratings already carry
 # part of an absence that has lasted a while. The page shows the two as one "lineup" bar.
-MARGIN_FEATURES = ["talent", "val", "lost", "pos_G", "pos_W", "pos_B", "units", "style", "ratings",
+# "rapm" (plus-minus ratings of who is available, nba/rapm.py) added 2026-12-02: margin MAE
+# 10.669 -> 10.596 walk-forward.
+MARGIN_FEATURES = ["talent", "val", "lost", "rapm", "pos_G", "pos_W", "pos_B", "units", "style", "ratings",
                    "rest", "b2b_h", "b2b_a", "neutral"]
 TOTAL_FEATURES = ["t_units", "t_style", "t_ratings", "t_pace", "t_env", "t_talent", "t_b2b", "t_3pt"]
 RIDGE_ALPHA = 25.0     # strong-ish: layers are collinear (all measure team quality); shrink, don't pick
@@ -65,6 +67,7 @@ def design(F: pd.DataFrame) -> pd.DataFrame:
     X["injury"] = F.inj_h - F.inj_a                     # kept for reference; not in MARGIN_FEATURES
     X["val"] = F.val_h - F.val_a                        # available value, not re-spread (state.League.value)
     X["lost"] = F.lost_h - F.lost_a                     # value missing vs each team's recent norm
+    X["rapm"] = F.rapm_h - F.rapm_a if "rapm_h" in F else 0.0   # plus-minus value available (nba/rapm.py)
     for r in ("G", "W", "B"):
         X[f"pos_{r}"] = F[f"t{r}_h"] - F[f"t{r}_a"]
     X["units"] = (F.pos_h - F.pos_a) * pace
@@ -97,7 +100,8 @@ class Engine:
 
     def fit(self, F: pd.DataFrame):
         X = design(F)
-        Xm, Xt = X[MARGIN_FEATURES], X[TOTAL_FEATURES]
+        self.feats_m = list(MARGIN_FEATURES)           # a pickled engine keeps the features it was fit on
+        Xm, Xt = X[self.feats_m], X[TOTAL_FEATURES]
         self.mu_m, self.sd_m = Xm.mean(), Xm.std().replace(0, 1)
         self.mu_t, self.sd_t = Xt.mean(), Xt.std().replace(0, 1)
         self.m.fit((Xm - self.mu_m) / self.sd_m, F["margin"])
@@ -106,7 +110,7 @@ class Engine:
 
     def predict(self, F: pd.DataFrame) -> pd.DataFrame:
         X = design(F)
-        zm = (X[MARGIN_FEATURES] - self.mu_m) / self.sd_m
+        zm = (X[self._fm()] - self.mu_m) / self.sd_m
         zt = (X[TOTAL_FEATURES] - self.mu_t) / self.sd_t
         out = pd.DataFrame(index=F.index)
         out["pred_margin"] = self.m.predict(zm)
@@ -117,16 +121,19 @@ class Engine:
         """Per-game margin decomposition in points: coef x standardized feature, plus HFA.
         The pieces sum to pred_margin (the league-average game sits at the intercept)."""
         X = design(F)
-        zm = (X[MARGIN_FEATURES] - self.mu_m) / self.sd_m
+        zm = (X[self._fm()] - self.mu_m) / self.sd_m
         C = zm * self.m.coef_
         C["hfa"] = self.m.intercept_
         if "val" in C and "lost" in C:                  # one bar: who is available tonight
             C["lineup"] = C.pop("val") + C.pop("lost")
         return C
 
+    def _fm(self) -> list:
+        return getattr(self, "feats_m", None) or list(self.mu_m.index)
+
     def to_json(self) -> dict:
         return {"alpha": self.alpha,
-                "margin": {"coef": dict(zip(MARGIN_FEATURES, self.m.coef_.tolist())), "intercept": float(self.m.intercept_),
+                "margin": {"coef": dict(zip(self._fm(), self.m.coef_.tolist())), "intercept": float(self.m.intercept_),
                            "mu": self.mu_m.to_dict(), "sd": self.sd_m.to_dict()},
                 "total": {"coef": dict(zip(TOTAL_FEATURES, self.t.coef_.tolist())), "intercept": float(self.t.intercept_),
                           "mu": self.mu_t.to_dict(), "sd": self.sd_t.to_dict()}}

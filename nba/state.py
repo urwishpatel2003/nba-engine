@@ -132,6 +132,7 @@ class League:
         self.gp = defaultdict(int)          # team -> games this season
         self.talent_ewm = {}                # team -> EWMA of its available talent
         self.val_ewm = {}                   # team -> EWMA of its available value (see `value`)
+        self.rapm = {}                      # player -> plus-minus rating, refit monthly (nba/rapm.py)
         self.season = None
 
     # ── player helpers ───────────────────────────────────────────────
@@ -197,6 +198,15 @@ class League:
         return sum(min(VAL_MAX_MIN, self.p_min.get(p, 0.0)) / 48.0 * pr * (self.rating(p) - REPL_36)
                    for p, pr in avail.items() if pr > 0)
 
+    def rapm_value(self, avail) -> float:
+        """Plus-minus value of who is available: expected-minutes share x RAPM (pts/48), not
+        re-spread (see `value`). Unknown players count as average (0)."""
+        if not isinstance(avail, dict):
+            avail = {p: 1.0 for p in avail}
+        r = getattr(self, "rapm", {})                    # state pickled before 2026-12-02 lacks it
+        return sum(min(VAL_MAX_MIN, self.p_min.get(p, 0.0)) / 48.0 * pr * r.get(str(p), 0.0)
+                   for p, pr in avail.items() if pr > 0)
+
     # ── features for one game, BEFORE it is played ───────────────────
     def snapshot(self, g: dict, avail_h: list[str], avail_a: list[str]) -> dict:
         H, A, d = g["home"], g["away"], pd.Timestamp(g["date"])
@@ -211,6 +221,7 @@ class League:
             f[f"val_{side}"] = v
             norm = getattr(self, "val_ewm", {})           # state pickled before 2026-12-01 lacks it
             f[f"lost_{side}"] = norm.get(t, v) - v         # value missing vs the team's recent norm
+            f[f"rapm_{side}"] = self.rapm_value(av)
         for r in ROLES:
             f[f"t{r}_h"], f[f"t{r}_a"] = sh[f"t_{r}"], sa[f"t_{r}"]
 
@@ -421,8 +432,14 @@ def build(games=None, players=None, lines=None, return_state=False):
     games = repair_box(games, players)
     by_game = {k: v for k, v in players.groupby("game_id", sort=False)}
     L = League()
+    from nba.rapm import Rapm
+    R = Rapm(games, players)
     feats = []
+    month = None
     for d, day in games.groupby("date", sort=True):
+        if d[:7] != month:                              # plus-minus ratings refit monthly, games before d
+            month = d[:7]
+            L.rapm = R.fit(d)
         season = int(day["season"].iloc[0])
         if season != L.season:
             L.new_season(season)
@@ -439,6 +456,7 @@ def build(games=None, players=None, lines=None, return_state=False):
                             {g["home"]: f["val_h"], g["away"]: f["val_a"]}))
         for g, pl, tal, val in pending:                 # results land only after the whole day
             L.update(g, pl, tal, val)
+    L.rapm = R.fit(pd.Timestamp(games["date"].max()) + pd.Timedelta(days=1))   # live: every final so far
     F = pd.DataFrame(feats)
     F = F.merge(lines[["game_id", "spread_home", "total_line", "line_source"]], on="game_id", how="left")
     F["margin"] = F["home_pts"] - F["away_pts"]

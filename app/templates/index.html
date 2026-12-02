@@ -141,7 +141,7 @@ async function slate(day){
 }
 
 function compBars(c){
-  const names={talent:'Squad talent (avg quality)',lineup:'Lineup: who is available',injury:'Injuries vs norm',pos_G:'Guards matchup',pos_W:'Wings matchup',pos_B:'Bigs matchup',units:'Unit scoring matchup',style:'Style (four factors)',ratings:'Adj. ratings',rest:'Rest',b2b_h:'Home B2B',b2b_a:'Away B2B',hfa:'Home court'};
+  const names={talent:'Squad talent (avg quality)',lineup:'Lineup: who is available',rapm:'Plus-minus of who plays',injury:'Injuries vs norm',pos_G:'Guards matchup',pos_W:'Wings matchup',pos_B:'Bigs matchup',units:'Unit scoring matchup',style:'Style (four factors)',ratings:'Adj. ratings',rest:'Rest',b2b_h:'Home B2B',b2b_a:'Away B2B',hfa:'Home court'};
   const mx=Math.max(1,...Object.values(c).map(Math.abs));
   return '<table>'+Object.entries(c).sort((a,b)=>Math.abs(b[1])-Math.abs(a[1])).map(([k,v])=>`<tr><td>${names[k]||k}</td><td style="width:55%"><div class="bar"><i style="left:${v<0?50-50*Math.abs(v)/mx:50}%;width:${50*Math.abs(v)/mx}%;background:${v<0?'var(--bad)':'var(--good)'}"></i></div></td><td>${sg(v)}</td></tr>`).join('')+'</table><p class="note">Points toward the HOME team. Pieces sum to the projected margin.</p>';
 }

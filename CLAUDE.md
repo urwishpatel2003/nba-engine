@@ -49,6 +49,13 @@ NBA_NO_SCHEDULER=1 python -m app.server   # http://localhost:5000
    squad talent gave. `lost` = value below the team's recent norm (recent ratings already carry a
    long absence). Walk-forward margin MAE 10.73 -> 10.69. Shown as one "Lineup" bar.
 
+5. **Plus-minus ratings** (`nba/rapm.py`, feature `rapm`, added 2026-12-02): ridge-regularized
+   plus-minus from each player's game +/- (no stints in the archive, so floor-sharing is inferred
+   from minutes), refit monthly on the 3 years before, 2-year half-life. Team feature = available
+   players' expected-minutes share x rating, not re-spread. Pipeline walk-forward: margin MAE
+   10.69 -> 10.62, ATS 49.5 -> 50.1% (edge >= 3: 51.1%). `LAM`/`HALF_DAYS` came off a small grid
+   that included graded seasons.
+
 Plus opponent-adjusted ratings, rest, back-to-backs, home court. A ridge fit turns the layers
 (each already in points) into margin and total; `Engine.components` shows where the margin
 comes from. Constants carry inline reasons; keep the reason next to the number when tuning.
