@@ -290,7 +290,9 @@ def rank_picks(games: list, day: str, backtest: dict | None = None):
             r = frozen.get(str(g["game_id"]))
             if r is not None:
                 rk = getattr(r, rcol, None)
-                g[rcol] = int(rk) if rk is not None and rk == rk else None
+                e = getattr(r, ecol, None)
+                ok = e is not None and e == e and abs(float(e)) >= (MIN_EDGE_SPREAD if kind == "ats" else MIN_EDGE_TOTAL)
+                g[rcol] = int(rk) if rk is not None and rk == rk and ok else None   # locked picks below the floor drop out
                 if g[rcol]:
                     held.add(g[rcol])
         free = [k for k in range(1, n + 1) if k not in held]
