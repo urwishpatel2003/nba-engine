@@ -33,6 +33,7 @@ from nba.teams import TEAMS
 TOP_ATS = 3            # daily Top Picks: at most N spread edges >= MIN_EDGE_SPREAD ...
 TOP_OU = 3             # ... and N total edges >= MIN_EDGE_TOTAL (biggest |edge| first; needs a line)
 MIN_EDGE_SPREAD = 4.0
+TOTALS_MODEL_FROM = "2026-12-02"   # market-anchored totals start here; older total edges were engine-scale
 MIN_EDGE_TOTAL = 3.0    # Uvi's choice 2026-12-02 on the market-anchored total: 3+ edges 58% O/U held out
 RETURN_MIN = 8.0       # a returning player must have been a real rotation piece (exp. minutes)
 LIVE_OK = (None, "STATUS_SCHEDULED", "STATUS_POSTPONED")   # statuses that are still priced live
@@ -291,7 +292,8 @@ def rank_picks(games: list, day: str, backtest: dict | None = None):
             if r is not None:
                 rk = getattr(r, rcol, None)
                 e = getattr(r, ecol, None)
-                ok = e is not None and e == e and abs(float(e)) >= (MIN_EDGE_SPREAD if kind == "ats" else MIN_EDGE_TOTAL)
+                ok = (e is not None and e == e and abs(float(e)) >= (MIN_EDGE_SPREAD if kind == "ats" else MIN_EDGE_TOTAL)
+                      and (kind == "ats" or day >= TOTALS_MODEL_FROM))
                 g[rcol] = int(rk) if rk is not None and rk == rk and ok else None   # locked picks below the floor drop out
                 if g[rcol]:
                     held.add(g[rcol])

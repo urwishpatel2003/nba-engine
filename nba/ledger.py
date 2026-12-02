@@ -116,9 +116,10 @@ def grade() -> dict:
     over = x["pick_total"] == "OVER"
     t_best = np.where(over, x.total - num("best_t_point"), num("best_t_point") - x.total)
     x["best_t_win"] = pd.Series(np.where(np.isnan(t_best), None, np.where(t_best > 0, True, np.where(t_best < 0, False, None))), index=x.index, dtype=object)
-    from nba.slate import MIN_EDGE_SPREAD, MIN_EDGE_TOTAL      # Top Picks need the flag-level edge
+    from nba.slate import MIN_EDGE_SPREAD, MIN_EDGE_TOTAL, TOTALS_MODEL_FROM   # Top Picks need the flag-level edge
     top_a = x[pd.to_numeric(x.ats_rank, errors="coerce").notna() & (x.edge.astype(float).abs() >= MIN_EDGE_SPREAD)]
-    top_o = x[pd.to_numeric(x.ou_rank, errors="coerce").notna() & (x.t_edge.astype(float).abs() >= MIN_EDGE_TOTAL)]
+    top_o = x[pd.to_numeric(x.ou_rank, errors="coerce").notna() & (x.t_edge.astype(float).abs() >= MIN_EDGE_TOTAL)
+               & (x.date.astype(str) >= TOTALS_MODEL_FROM)]
     top_all = pd.concat([top_a.assign(_w=top_a.ats_win), top_o.assign(_w=top_o.ou_win)])
     tw = top_all["_w"].dropna()
     def units_at(df, wcol, pcol):
