@@ -30,6 +30,8 @@ from nba.espn import season_of
 from nba.state import ROLES, STYLE_KEYS
 from nba.teams import TEAMS
 
+TOP_ATS = 3            # daily Top Picks: the N biggest spread edges ...
+TOP_OU = 3             # ... and the N biggest total edges (ranked by |edge|; needs a market line)
 MIN_EDGE_SPREAD = 4.0
 MIN_EDGE_TOTAL = 7.0
 RETURN_MIN = 8.0       # a returning player must have been a real rotation piece (exp. minutes)
@@ -206,10 +208,41 @@ def build_board(day, L, eng, sched: list[dict], inj: pd.DataFrame, odds: dict, b
                         "total_flag": abs(te) >= MIN_EDGE_TOTAL,
                         "t_edge_hist": _hit_rate((backtest or {}).get("ou"), te)})
         games.append(row)
+    rank_picks(games, day)
     games.sort(key=lambda r: (r.get("tip_utc") or "", r["home"]))
     return {"date": day, "games": games, "built_at": pd.Timestamp.now(tz="UTC").isoformat(),
             "odds_fetched_at": odds.get("fetched_at"), "odds_remaining": odds.get("remaining"),
             "min_edge_spread": MIN_EDGE_SPREAD, "min_edge_total": MIN_EDGE_TOTAL}
+
+
+def rank_picks(games: list, day: str):
+    """Daily Top Picks. A pick locks with its game at tip: games already frozen in the ledger
+    keep the rank they had (or none), and only the slots they don't hold are filled, by |edge|,
+    from games that haven't started. So an early tip can't be re-ranked away afterwards, and a
+    day never has more than TOP_ATS / TOP_OU picks."""
+    from nba import ledger
+    led = ledger.load()
+    fz = led[(led["date"] == day) & led["frozen"].fillna(False).astype(bool)] if len(led) and "frozen" in led else led.iloc[0:0]
+    frozen = {str(r.game_id): r for r in fz.itertuples()} if len(fz) else {}
+    for kind, ecol, rcol, n in (("ats", "edge", "ats_rank", TOP_ATS), ("ou", "t_edge", "ou_rank", TOP_OU)):
+        held = set()
+        for g in games:
+            r = frozen.get(str(g["game_id"]))
+            if r is not None:
+                rk = getattr(r, rcol, None)
+                g[rcol] = int(rk) if rk is not None and rk == rk else None
+                if g[rcol]:
+                    held.add(g[rcol])
+        free = [k for k in range(1, n + 1) if k not in held]
+        cand = sorted((g for g in games if str(g["game_id"]) not in frozen and g.get(ecol) is not None
+                       and g.get("status") in (None, "STATUS_SCHEDULED")),
+                      key=lambda g: -abs(g[ecol]))
+        for g in games:
+            if str(g["game_id"]) not in frozen:
+                g[rcol] = None
+        # fill the free slots in edge order (a later tip with a bigger edge outranks an earlier one)
+        for slot, g in zip(free, cand):
+            g[rcol] = slot
 
 
 def save_board(board: dict):

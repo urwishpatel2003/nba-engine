@@ -16,7 +16,7 @@ from nba.config import PROC, RAW
 PATH = PROC / "ledger.parquet"
 COLS = ["game_id", "date", "home", "away", "tip_utc", "pred_margin", "pred_total", "spread_home",
         "total_line", "edge", "t_edge", "pick_side", "pick_line", "pick_flag", "pick_total", "total_flag",
-        "updated_at"]
+        "ats_rank", "ou_rank", "updated_at"]
 
 
 def load() -> pd.DataFrame:
@@ -66,22 +66,38 @@ def grade() -> dict:
     x["margin"] = x.home_pts - x.away_pts
     x["total"] = x.home_pts + x.away_pts
     x["ats_res"] = x.margin + x.spread_home
-    x["ats_win"] = (x.edge.astype(float) > 0) == (x.ats_res > 0)
-    x.loc[x.ats_res == 0, "ats_win"] = None
+    # object dtype: a push is None, and pandas 3 refuses None in a bool column
+    x["ats_win"] = ((x.edge.astype(float) > 0) == (x.ats_res > 0)).astype(object)
+    x.loc[(x.ats_res == 0) | x.spread_home.isna(), "ats_win"] = None
     x["ou_res"] = x.total - x.total_line
-    x["ou_win"] = (x.t_edge.astype(float) > 0) == (x.ou_res > 0)
-    x.loc[x.ou_res == 0, "ou_win"] = None
+    x["ou_win"] = ((x.t_edge.astype(float) > 0) == (x.ou_res > 0)).astype(object)
+    x.loc[(x.ou_res == 0) | x.total_line.isna(), "ou_win"] = None
 
     def rec(df, col):
-        d = df[df[col].notna() & df.spread_home.notna()]
+        line = "spread_home" if col == "ats_win" else "total_line"
+        d = df[df[col].notna() & df[line].notna()]
         w = int(d[col].astype(bool).sum())
-        return {"w": w, "l": int(len(d) - w), "pct": round(w / len(d), 4) if len(d) else None}
+        units = w * (100 / 110) - (len(d) - w)                # -110 on every pick
+        return {"w": w, "l": int(len(d) - w), "pct": round(w / len(d), 4) if len(d) else None,
+                "units": round(units, 2)}
+    for c in ("ats_rank", "ou_rank"):
+        if c not in x:
+            x[c] = None
+    top_a = x[pd.to_numeric(x.ats_rank, errors="coerce").notna()]
+    top_o = x[pd.to_numeric(x.ou_rank, errors="coerce").notna()]
+    top_all = pd.concat([top_a.assign(_w=top_a.ats_win), top_o.assign(_w=top_o.ou_win)])
+    tw = top_all["_w"].dropna()
     return {"n": int(len(x)),
+            "top_ats": rec(top_a, "ats_win"), "top_ou": rec(top_o, "ou_win"),
+            "top_all": {"w": int(tw.astype(bool).sum()), "l": int((~tw.astype(bool)).sum()),
+                        "pct": round(float(tw.astype(bool).mean()), 4) if len(tw) else None,
+                        "units": round(float(tw.astype(bool).sum() * (100 / 110) - (~tw.astype(bool)).sum()), 2)},
             "ats_all": rec(x, "ats_win"), "ats_flagged": rec(x[x.pick_flag.astype(bool)], "ats_win"),
             "ou_all": rec(x, "ou_win"), "ou_flagged": rec(x[x.total_flag.astype(bool)], "ou_win"),
             "margin_mae": round(float((x.pred_margin - x.margin).abs().mean()), 2),
             "market_mae": round(float((-x.spread_home - x.margin).abs().mean()), 2) if x.spread_home.notna().any() else None,
             "rows": x.sort_values("date", ascending=False).head(300)[
-                ["date", "away", "home", "pred_margin", "spread_home", "edge", "pick_side", "pick_flag",
+                ["date", "away", "home", "pred_margin", "spread_home", "edge", "pick_side", "pick_line", "pick_flag",
+                 "pick_total", "ats_rank", "ou_rank",
                  "pred_total", "total_line", "t_edge", "away_pts", "home_pts", "ats_win", "ou_win"]
             ].astype(object).where(lambda d: d.notna(), None).to_dict("records")}

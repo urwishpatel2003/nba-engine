@@ -36,6 +36,9 @@ button{cursor:pointer}h2{font-size:16px;margin:4px 0 10px}h3{font-size:14px;marg
 .gc-prob{height:6px;border-radius:3px;overflow:hidden;display:flex;margin:10px 0 8px}
 .gc-row{display:flex;justify-content:space-between;gap:10px;font-size:12px;color:var(--muted);padding:2px 0}.gc-row b{color:var(--text);font-weight:600}
 .gc-edge{background:#2a1f12;border:1px solid #5a3d1c;border-radius:8px;padding:6px 10px;margin:6px 0 2px;font-size:12px;display:flex;justify-content:space-between}.gc-edge b{color:var(--acc)}
+.tps{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:4px 18px}
+.tp{display:flex;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;margin:4px 0;color:var(--text);text-decoration:none;font-size:13px}
+.tp img{width:22px;height:22px}.tp span:first-of-type{font-weight:700;color:var(--acc)}.tp:hover{border-color:var(--acc)}
 .gc-final{font-size:12px;margin-top:6px;padding-top:6px;border-top:1px solid var(--line);color:var(--muted)}.sec.closed .sb{display:none}
 .hero{display:flex;justify-content:center;align-items:center;gap:40px;margin:14px 0}.hero .tm{font-size:15px;color:var(--muted);text-align:center}.hero .pts{font-size:40px;font-weight:700;text-align:center}
 .probbar{display:flex;height:24px;border-radius:6px;overflow:hidden;font-size:12px;font-weight:600;margin:6px 0}.probbar i{display:block;font-style:normal;padding:3px 8px;white-space:nowrap}
@@ -90,8 +93,9 @@ function gameCard(g,b){
   let fr='';
   if(fin||live){ const hw=g.home_pts>g.away_pts, mark=fin?((g.pred_margin>=0)===hw?' <span class="good">✓</span>':' <span class="bad">✗</span>'):'';
     fr=`<div class="gc-final">${fin?'Final':'Live'}: ${g.away} ${g.away_pts} — ${g.home_pts} ${g.home}${mark}</div>`; }
-  return `<div class="gcard${g.pick_flag?' top':''}" onclick="location.hash='#/game/${g.game_id}/${b.date}'">
-    ${g.pick_flag?`<div class="gc-badge">Flag: ${g.pick_side} ${sg(g.pick_line)}</div>`:''}
+  const badges=[g.ats_rank?`🔥 ATS #${g.ats_rank}: ${g.pick_side} ${sg(g.pick_line)}`:'',g.ou_rank?`🔥 Total #${g.ou_rank}: ${g.pick_total} ${f1(g.total_line)}`:''].filter(Boolean);
+  return `<div class="gcard${badges.length?' top':''}" onclick="location.hash='#/game/${g.game_id}/${b.date}'">
+    ${badges.map((x,i)=>`<div class="gc-badge" style="${i?'left:auto;right:12px':''}">${x}</div>`).join('')}
     <div class="gc-tms">${tm(g.away,ta,g.pred_away,'away')}<div class="gc-mid">@<div class="muted" style="font-size:11px;margin-top:4px">${tip(g.tip_utc)}</div></div>${tm(g.home,th,g.pred_home,'home')}</div>
     <div class="gc-prob"><div style="width:${ap}%;background:${vivid(ta.color)}"></div><div style="width:${hp}%;background:${vivid(th.color)}"></div></div>
     <div class="gc-row"><span>Win prob</span><b>${g.away} ${ap}% · ${g.home} ${hp}%</b></div>
@@ -115,6 +119,14 @@ async function slate(day){
    <span class="note">Click a game for the full matchup. Flagged = |edge| ≥ ${b.min_edge_spread} pts. The market has been the better predictor in the backtest; leans are research.</span>
    <a href="#" class="note" style="margin-left:auto" onclick="event.preventDefault();const t=document.getElementById('slTable');t.style.display=t.style.display==='none'?'':'none'">table view</a></div>`;
   if(!b.games||!b.games.length){app.innerHTML=h+`<div class="card muted">${b.error||'No games on this date.'}</div>`;return}
+  const ta=b.games.filter(g=>g.ats_rank).sort((x,y)=>x.ats_rank-y.ats_rank), to=b.games.filter(g=>g.ou_rank).sort((x,y)=>x.ou_rank-y.ou_rank);
+  if(ta.length||to.length){
+    const chip=(g,txt,e)=>`<a class="tp" href="#/game/${g.game_id}/${b.date}"><img src="${(g.teams&&g.teams.home&&g.teams.home.logo)||logo(g.home)}" onerror="this.style.display='none'"><span>${txt}</span><span class="muted">${g.away} @ ${g.home} · edge ${sg(e)}</span></a>`;
+    h+=`<div class="card"><h2 style="margin:0 0 8px">🔥 Top Picks <span class="note">the day's ${ta.length} biggest spread edges and ${to.length} biggest total edges · each locks at its game's tip · graded separately on the Record page</span></h2>
+      <div class="tps"><div><h3>ATS</h3>${ta.map(g=>chip(g,`#${g.ats_rank} ${g.pick_side} ${sg(g.pick_line)}`,g.edge)).join('')||'<div class="muted">no lines yet</div>'}</div>
+      <div><h3>Totals</h3>${to.map(g=>chip(g,`#${g.ou_rank} ${g.pick_total} ${f1(g.total_line)}`,g.t_edge)).join('')||'<div class="muted">no lines yet</div>'}</div></div>
+      <p class="note" style="margin-bottom:0">Backtest: spread edges of this size have hit about 49% ATS out of sample (break-even 52.4%). Research picks until the live record says otherwise.</p></div>`;
+  }
   h+=`<div class="sched">${b.games.map(g=>gameCard(g,b)).join('')}</div>`;
   h+=`<div id="slTable" style="display:none;margin-top:14px"><div class="card scroll"><table><tr><th>Game</th><th>Tip</th><th>Model</th><th>Fair line</th><th>Market</th><th>Edge</th><th>Lean</th><th>Model total</th><th>Market</th><th>Edge</th><th>Lean</th><th>Edge history*</th></tr>`;
   for(const g of b.games){
@@ -265,11 +277,15 @@ async function backtest(){
 }
 async function record(){
   const r=await J('/api/record');
-  if(!r.n){app.innerHTML='<div class="card muted">No graded games yet. Every board is saved before tip and graded here after the final.</div>';return}
-  const w=x=>x&&x.pct!=null?`${x.w}-${x.l} (${pct(x.pct)})`:'—';
-  let h=`<div class="card"><h2>Live record</h2><p>ATS all ${w(r.ats_all)} · flagged ${w(r.ats_flagged)} · O/U all ${w(r.ou_all)} · flagged ${w(r.ou_flagged)} · margin MAE ${r.margin_mae} (market ${r.market_mae})</p></div>
-  <div class="card scroll"><table><tr><th>Date</th><th>Game</th><th>Model</th><th>Line</th><th>Edge</th><th>Lean</th><th>Final</th><th>ATS</th><th>Total / line</th><th>O/U</th></tr>`;
-  for(const x of r.rows) h+=`<tr><td>${x.date}</td><td>${x.away} @ ${x.home}</td><td>${sg(x.pred_margin)}</td><td>${sg(x.spread_home)}</td><td>${sg(x.edge)}</td><td>${x.pick_side||''}${x.pick_flag?' ★':''}</td><td>${x.away_pts}-${x.home_pts}</td><td class="${x.ats_win?'good':'bad'}">${x.ats_win==null?'push':x.ats_win?'W':'L'}</td><td>${f1(x.pred_total)} / ${f1(x.total_line)}</td><td class="${x.ou_win?'good':'bad'}">${x.ou_win==null?'—':x.ou_win?'W':'L'}</td></tr>`;
+  if(!r.n){app.innerHTML='<div class="card muted">No graded games yet. Every board is saved before tip, frozen at tip, and graded here after the final (the morning refresh pulls finals).</div>';return}
+  const w=x=>x&&x.pct!=null?`${x.w}-${x.l}`:'—', p=x=>x&&x.pct!=null?pct(x.pct):'—', u=x=>x&&x.units!=null?`${x.units>0?'+':''}${x.units.toFixed(2)}u`:'';
+  const tile=(t,x)=>`<div class="card" style="text-align:center"><div class="note">${t}</div><div style="font-size:26px;font-weight:700">${w(x)}</div><div class="${x&&x.pct>=0.524?'good':'bad'}">${p(x)} <span class="muted">${u(x)}</span></div></div>`;
+  let h=`<h2>Top Picks</h2><div class="grid">${tile('All Top Picks',r.top_all)}${tile('Top ATS',r.top_ats)}${tile('Top Totals',r.top_ou)}</div>
+  <h2>All games</h2><div class="grid">${tile('ATS, every game',r.ats_all)}${tile('O/U, every game',r.ou_all)}${tile('ATS, flagged (edge ≥ 4)',r.ats_flagged)}${tile('O/U, flagged (edge ≥ 7)',r.ou_flagged)}</div>
+  <p class="note">Units at −110, 1 unit per pick. Break-even 52.4%. Margin error: model ${r.margin_mae} vs market ${r.market_mae}. Every row was frozen at tip and graded on the final.</p>
+  <div class="card scroll"><table><tr><th>Date</th><th>Game</th><th>Top</th><th>Model</th><th>Line</th><th>Edge</th><th>Lean</th><th>Final</th><th>ATS</th><th>Total / line</th><th>O/U</th></tr>`;
+  for(const x of r.rows){ const top=[x.ats_rank?'ATS #'+x.ats_rank:'',x.ou_rank?'Tot #'+x.ou_rank:''].filter(Boolean).join(' · ');
+    h+=`<tr${top?' style="background:#1d1710"':''}><td>${x.date}</td><td>${x.away} @ ${x.home}</td><td class="acc">${top}</td><td>${sg(x.pred_margin)}</td><td>${sg(x.spread_home)}</td><td>${sg(x.edge)}</td><td>${x.pick_side||''} ${x.pick_line!=null?sg(x.pick_line):''}${x.pick_flag?' ★':''}</td><td>${x.away_pts}-${x.home_pts}</td><td class="${x.ats_win?'good':'bad'}">${x.ats_win==null?'push':x.ats_win?'W':'L'}</td><td>${f1(x.pred_total)} / ${f1(x.total_line)} ${x.pick_total||''}</td><td class="${x.ou_win?'good':'bad'}">${x.ou_win==null?'push':x.ou_win?'W':'L'}</td></tr>`; }
   app.innerHTML=h+'</table></div>';
 }
 async function refresh(){
