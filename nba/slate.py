@@ -133,8 +133,21 @@ def _hit_rate(table: list, edge: float):
     return best
 
 
+def _schedule_spots(sched: list, upcoming: list | None) -> dict:
+    """Schedule / travel context per game (nba.schedule) from stored finals + the scoreboards
+    in hand. Shown on the page; the backtest found the line already prices these (see CLAUDE.md)."""
+    from nba.schedule import features
+    from nba.boxscore import _load
+    g, _ = _load()
+    rows = [{"game_id": str(x["game_id"]), "date": str(x.get("date") or (x.get("tip_utc") or "")[:10]),
+             "home": x["home"], "away": x["away"]} for x in (upcoming or []) + sched]
+    allg = pd.concat([g[["game_id", "date", "home", "away"]].tail(4000), pd.DataFrame(rows)], ignore_index=True)
+    f = features(allg.drop_duplicates("game_id", keep="last"))
+    return {str(r["game_id"]): r for r in f.to_dict("records")}
+
+
 def build_board(day, L, eng, sched: list[dict], inj: pd.DataFrame, odds: dict, backtest: dict | None,
-                lineups: dict | None = None) -> dict:
+                lineups: dict | None = None, upcoming: list | None = None) -> dict:
     from nba.odds import lookup
     from nba.boxscore import project_team
     from math import erf, sqrt
@@ -149,6 +162,11 @@ def build_board(day, L, eng, sched: list[dict], inj: pd.DataFrame, odds: dict, b
                 "net": round(net.get(t, 0.0), 1), "net_rank": rank.get(t),
                 "ortg": round(float(L.tget(t, "ortg")), 1), "drtg": round(float(L.tget(t, "drtg")), 1)}
 
+    try:
+        spots = _schedule_spots(sched, upcoming)
+    except Exception as e:
+        print(f"schedule spots failed: {e}", flush=True)
+        spots = {}
     games = []
     for g in sched:
         H, A = g["home"], g["away"]
@@ -184,6 +202,8 @@ def build_board(day, L, eng, sched: list[dict], inj: pd.DataFrame, odds: dict, b
                            "b2b_away": f["b2b_a"], "pace": round(f["pace"], 1)},
                "injuries": {"home": nh, "away": na},
                "league": {k: round(float(L.base(k)), 4) for k in (*STYLE_KEYS, "pace")},
+               "spots": {k: (round(float(v), 1) if isinstance(v, float) else v)
+                         for k, v in (spots.get(str(g["game_id"])) or {}).items() if k != "game_id"},
                "league_sd": _team_sd(L),
                "home_win_prob": round(0.5 * (1 + erf(pm / (MARGIN_SD * sqrt(2)))), 3),
                "lineups": {s_: _lineup_view(L, (lu.get(t) or {})) for s_, t in (("home", H), ("away", A))},

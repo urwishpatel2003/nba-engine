@@ -65,6 +65,23 @@ clashes") but are not model inputs. Re-test before adding any.
 tov/ast that read 1-4 a game. `state.repair_box` rebuilds them from player sums, and
 `_update_team` skips games with no box; this moved totals MAE 14.95 -> 14.86 and ATS 49.3 -> 49.5%.
 
+## What the line misses: schedule spots (tested 2026-12-01, not in the model)
+
+`nba/schedule.py` builds schedule-only features (3-in-4 / 4-in-6, miles, time-zone shift,
+road-trip / home-stand length, plays-again-tomorrow, altitude visitor). Walk-forward ridge on
+(result - closing line), monthly refits, 2018-19 on: ATS corr -0.003, no |pred| bucket above
+52.4%; totals residual 50.9% overall, 51.0% at |pred| >= 0.5. Single spots: best is away team
+playing again tomorrow (covers 51.9%, n=2,034) — still below break-even. The line prices these;
+they are shown on the matchup page only. Also: the model's own edge has a NEGATIVE coefficient on
+the totals residual (fading our total helped slightly) — the market total is the better number.
+
+## Closing-line value
+
+Every Odds API pull is appended to `odds_history.parquet` (consensus + best number/price/book);
+the ledger records the open line + lean at first sight and the best price on the lean until tip;
+`ledger.grade` reports CLV and units at the best price. The pre-tip lineup refresh pulls odds when
+the cache is older than `ODDS_PRETIP_MIN` (30), so the frozen line is a real close.
+
 ## Matchup page, lineups, projected box score
 
 - `#/game/<id>/<date>` reads `GET /api/game/<id>`: the board row (one game, one number) plus

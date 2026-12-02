@@ -225,6 +225,19 @@ async function game(id,day){
      <tr><td>Adj ORtg / DRtg</td><td></td><td>${f1(pa.ortg)}</td><td>${f1(pf.drtg)}</td><td></td><td>${f1(pf.ortg)}</td><td>${f1(pa.drtg)}</td><td></td></tr></table></div>
      <p class="note">"Edge" = the offense's strength meets a defense that allows it (combined at least 1 team-SD from average). ▲/▼ = the offense itself is a standout. Tested as model inputs (2018-19 on, 9,957 games): clash terms did not improve out-of-sample spread or total error, so they explain the matchup here but don't move the number. The style that does count is inside the ratings and the projected pace.</p>
      <p class="note">Rest: ${A} ${g.context.rest_away}d${g.context.b2b_away?' (back-to-back)':''} · ${H} ${g.context.rest_home}d${g.context.b2b_home?' (back-to-back)':''} · projected pace ${f1(g.context.pace)}</p>`);
+  const sp=g.spots||{};
+  if(sp.g4_h!=null){
+    const srow=(t,x)=>`<tr><td>${t}</td>${x.map(v=>`<td>${v}</td>`).join('')}</tr>`;
+    const tz=v=>v?(v>0?`${v} h east`:`${-v} h west`):'—';
+    h+=sec('Schedule & travel','where each team is coming from',`<table><tr><th></th><th>${A}</th><th>${H}</th></tr>
+      ${srow('Rest days',[g.context.rest_away+(g.context.b2b_away?' (back-to-back)':''),g.context.rest_home+(g.context.b2b_home?' (back-to-back)':'')])}
+      ${srow('Games in last 4 nights',[sp.g4_a,sp.g4_h])}${srow('Games in last 6 nights',[sp.g6_a,sp.g6_h])}
+      ${srow('Miles travelled to this game',[Math.round(sp.miles_a),Math.round(sp.miles_h)])}${srow('Time-zone change',[tz(sp.tz_shift_a),tz(sp.tz_shift_h)])}
+      ${srow('Road trip / home stand',[sp.trip_len_a?`road game ${sp.trip_len_a}`:`home ${sp.stand_len_a}`,sp.stand_len_h?`home game ${sp.stand_len_h}`:`road ${sp.trip_len_h}`])}
+      ${srow('Plays again tomorrow',[sp.next_b2b_a?'yes':'no',sp.next_b2b_h?'yes':'no'])}
+      ${sp.alt_visitor?srow('Altitude',[`${A} visiting altitude`,'']):''}</table>
+      <p class="note">Tested against the closing line, 2018-19 on: fatigue, travel, time zones, road-trip length and altitude are already in the price (no spot beat 52.4% ATS). The rest/back-to-back terms inside the model are all that's used.</p>`);
+  }
   // 06 projected box
   h+=sec('Projected box score','expected stat lines · available players',g.box&&!g.box.error?`<div class="grid1">${projBox(g.away_name,g.box.away)}${projBox(g.home_name,g.box.home)}</div>
      <p class="note">Minutes: expected minutes × chance of playing, re-spread to 240 (starters first). Rates: each player's last 25 games, recent-weighted, shrunk toward his unit's average. Points are scaled so each team adds up to the projected score above, and volume stats to the projected pace: one game, one number. A Questionable player shows his expected value (e.g. 60% of his line).</p>`:'<div class="muted">No projection.</div>');

@@ -109,19 +109,25 @@ def light_refresh(days=None, fetch_odds=True):
         except Exception as e:
             log(f"odds failed (using cache): {e}")
             od = odds_mod.cached()
-    for d in days:
+    scheds = {}
+    for d in sorted(set(days) | {max(days) + timedelta(days=1)}):   # +1 day: who plays again tomorrow
         try:
-            sched = espn.scoreboard(d)
+            scheds[d] = espn.scoreboard(d)
         except Exception as e:
-            log(f"scoreboard {d.date()} failed: {e}")
+            if d in days:
+                log(f"scoreboard {d.date()} failed: {e}")
+    upcoming = [g for v in scheds.values() for g in v]
+    for d in days:
+        if d not in scheds:
             continue
+        sched = scheds[d]
         ledger.freeze_started({g["game_id"]: g["status"] for g in sched})
         try:
             lu = lineups_mod.fetch(sched, log=log)
         except Exception as e:
             log(f"lineups failed (using cache): {e}")
             lu = lineups_mod.load()
-        b = build_board(d, L, eng, sched, inj, od, bt, lu)
+        b = build_board(d, L, eng, sched, inj, od, bt, lu, upcoming)
         save_board(b)
         n = ledger.record(b)
         log(f"board {b['date']}: {len(b['games'])} games ({n} ledger rows open)")
