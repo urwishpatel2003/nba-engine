@@ -146,11 +146,21 @@ async function game(id,day){
      Object.entries(g.units).map(([r,u])=>`<tr><td>${R3[r]}</td><td class="${u.away>u.home?'good':''}">${f1(u.away)}</td><td class="${u.home>u.away?'good':''}">${f1(u.home)}</td><td>${sg(u.talent_away)}</td><td>${sg(u.talent_home)}</td></tr>`).join('')+
      `</table><p class="note">Points per 100 each unit is projected to score against the other team's same unit. Talent = the available players' minutes-weighted impact vs league. Squad talent: ${A} ${sg(g.talent.away)} (injuries ${sg(g.talent.inj_away)}), ${H} ${sg(g.talent.home)} (injuries ${sg(g.talent.inj_home)}).</p>`);
   // 05 style
-  const pf=g.cards.home.profile, pa=g.cards.away.profile;
-  const st=[['eFG%','efg','defg'],['TOV%','tov','dtov'],['OREB%','orb','dorb'],['FT rate','ftr','dftr'],['3PA rate','par3','dpar3']];
-  h+=sec('Playing style','four factors: offense vs what the defense allows',`<table><tr><th></th><th>${A} off</th><th>${H} def allows</th><th>${H} off</th><th>${A} def allows</th></tr>`+
-     st.map(([n,o,dd])=>`<tr><td>${n}</td><td>${pct(pa[o])}</td><td>${pct(pf[dd])}</td><td>${pct(pf[o])}</td><td>${pct(pa[dd])}</td></tr>`).join('')+
-     `<tr><td>Pace</td><td>${f1(pa.pace)}</td><td></td><td>${f1(pf.pace)}</td><td></td></tr><tr><td>Adj ORtg / DRtg</td><td>${f1(pa.ortg)} / ${f1(pa.drtg)}</td><td></td><td>${f1(pf.ortg)} / ${f1(pf.drtg)}</td><td></td></tr></table>
+  const pf=g.cards.home.profile, pa=g.cards.away.profile, lg=g.league||{}, sd=g.league_sd||{};
+  // sign: +1 = more is good for the offense, -1 = more is bad for it, 0 = volume/neutral
+  const ST=[['Shooting (eFG%)','efg',1],['3PT %','fg3p',1],['3PT volume (share of shots)','par3',0],['2PT % (inside)','fg2p',1],['Turnovers per poss','tov',-1],['Steals suffered','stlr',-1],['Off. rebound %','orb',1],['Free-throw rate','ftr',1],['Shots blocked (2s)','blkr',-1],['Assisted FGs','astr',1]];
+  const clash=(o,dd,k,sgn,OT,DT)=>{ if(o[k]==null||dd['d'+k]==null||lg[k]==null) return '';
+    const oz=(o[k]-lg[k])/(sd[k]||1), dz=(dd['d'+k]-lg[k])/(sd[k]||1), z=oz+dz;
+    let v='<span class="muted">even</span>';
+    if(sgn===0) v=Math.abs(z)>=1?`<span class="acc">${z>0?'3s-heavy game':'few 3s'}</span>`:v;
+    else if(sgn*z>=1) v=`<span class="acc">${OT} edge</span>`; else if(sgn*z<=-1) v=`<span class="acc">${DT} edge</span>`;
+    const lab=sgn===0?'':(sgn*oz>=1?' ▲':sgn*oz<=-1?' ▼':'');
+    return `<td>${pct(o[k])}${lab}</td><td>${pct(dd['d'+k])}</td><td>${v}</td>`; };
+  h+=sec('Style clashes','each offense against what that defense allows · league average in grey',`<div class="scroll"><table><tr><th>Stat</th><th class="muted">League</th><th>${A} off</th><th>${H} def allows</th><th>Clash</th><th>${H} off</th><th>${A} def allows</th><th>Clash</th></tr>`+
+     ST.map(([n,k,sgn])=>`<tr><td>${n}</td><td class="muted">${pct(lg[k])}</td>${clash(pa,pf,k,sgn,A,H)}${clash(pf,pa,k,sgn,H,A)}</tr>`).join('')+
+     `<tr><td>Pace</td><td class="muted">${f1(lg.pace)}</td><td>${f1(pa.pace)}</td><td></td><td></td><td>${f1(pf.pace)}</td><td></td><td>${Math.abs(pa.pace-pf.pace)>=3?'<span class="acc">pace clash: '+(pa.pace>pf.pace?A:H)+' wants to run</span>':''}</td></tr>
+     <tr><td>Adj ORtg / DRtg</td><td></td><td>${f1(pa.ortg)}</td><td>${f1(pf.drtg)}</td><td></td><td>${f1(pf.ortg)}</td><td>${f1(pa.drtg)}</td><td></td></tr></table></div>
+     <p class="note">"Edge" = the offense's strength meets a defense that allows it (combined at least 1 team-SD from average). ▲/▼ = the offense itself is a standout. Tested as model inputs (2018-19 on, 9,957 games): clash terms did not improve out-of-sample spread or total error, so they explain the matchup here but don't move the number. The style that does count is inside the ratings and the projected pace.</p>
      <p class="note">Rest: ${A} ${g.context.rest_away}d${g.context.b2b_away?' (back-to-back)':''} · ${H} ${g.context.rest_home}d${g.context.b2b_home?' (back-to-back)':''} · projected pace ${f1(g.context.pace)}</p>`);
   // 06 projected box
   h+=sec('Projected box score','expected stat lines · available players',g.box&&!g.box.error?`<div class="grid1">${projBox(g.away_name,g.box.away)}${projBox(g.home_name,g.box.home)}</div>

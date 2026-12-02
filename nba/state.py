@@ -55,6 +55,9 @@ ROLES = ("G", "W", "B")
 # ──── tuned constants (each with its reason) ─────────────────────────
 PLAYER_DECAY = 0.98     # per game played: half-life ~35 games — talent is sticky; grid-searched (backtest corr .477 vs .476 at .96)
 PRIOR_MIN = 250.0       # minutes of replacement-level prior: ~8 full games before data dominates
+STYLE_KEYS = ("efg", "tov", "orb", "ftr", "par3", "fg3p", "fg2p", "ftp", "astr", "blkr", "stlr")
+EXTRA0 = {"fg3p": 0.36, "fg2p": 0.53, "ftp": 0.78, "astr": 0.60, "blkr": 0.08, "stlr": 0.08}  # starting league values
+CLASH_KEYS = ("par3", "fg3p", "fg2p", "orb", "tov", "ftr", "astr", "blkr", "stlr")
 VAL_MAX_MIN = 40.0      # expected-minutes cap inside `value`
 VAL_ALPHA = 0.10        # value norm EWMA: same half-life (~7 games) as the team ratings it corrects
 REPL_36 = 9.0           # impact36 of a fringe-rotation player (≈ 20th-pct of rotation players)
@@ -122,7 +125,7 @@ class League:
         self.p_last = {}                    # last date played
         self.p_cum = defaultdict(_fdict)
         self.team = defaultdict(dict)       # team -> {stat: ewma}
-        self.lg = {"efg": 0.54, "tov": 0.13, "orb": 0.25, "ftr": 0.20, "par3": 0.39,
+        self.lg = {"efg": 0.54, "tov": 0.13, "orb": 0.25, "ftr": 0.20, "par3": 0.39, **EXTRA0,
                    "pace": 99.0, "ortg": 115.0, "drtg": 115.0,
                    **{f"off_{r}": 115.0 / 3 for r in ROLES}, "impact36": 13.0}
         self.last_game = {}                 # team -> date
@@ -144,9 +147,9 @@ class League:
             return self.lg["ortg"]
         if k.startswith("def_"):
             return self.lg[f"off_{k[4:]}"]
-        if k.startswith("d") and k[1:] in ("efg", "tov", "orb", "ftr", "par3"):
-            return self.lg[k[1:]]
-        return self.lg[k]
+        if k.startswith("d") and k[1:] in STYLE_KEYS:
+            return self.lg.get(k[1:], EXTRA0.get(k[1:]))
+        return self.lg[k] if k in self.lg else EXTRA0[k]
 
     def tget(self, team, k):
         return self.team[team].get(k, self.base(k))
@@ -224,9 +227,16 @@ class League:
                 tot += e
             f[f"pos_{side}"] = tot
             # style: four-factor matchup (offense vs what the opponent allows)
-            for k in ("efg", "tov", "orb", "ftr", "par3"):
+            for k in STYLE_KEYS:
                 L = lg[k]
                 f[f"{k}_{side}"] = L + (self.tget(o, k) - L) + (self.tget(dd, f"d{k}") - L)
+            # style CLASHES: offense's deviation x the defense's deviation, per stat. Positive when
+            # both lean the same way (a 3-heavy offense meets a defense that concedes 3s); the
+            # additive part is already in efg/ratings, this is the part that only exists in the pairing
+            for k in CLASH_KEYS:
+                L0 = lg.get(k, EXTRA0.get(k))
+                f[f"ix_{k}_{side}"] = (self.tget(o, k) - L0) * (self.tget(dd, f"d{k}") - L0)
+            f[f"pace_o_{side}"] = self.tget(o, "pace")
             # opponent-adjusted ratings
             f[f"rtg_{side}"] = lg["ortg"] + (self.tget(o, "ortg") - lg["ortg"]) + (self.tget(dd, "drtg") - lg["ortg"])
 
@@ -241,7 +251,7 @@ class League:
         return f
 
     # ── update with a final ──────────────────────────────────────────
-    def update(self, g: dict, pl: pd.DataFrame, avail_talent: dict, avail_val: dict | None = None):
+    def _update_team(self, g: dict, pl: pd.DataFrame):
         H, A, d = g["home"], g["away"], pd.Timestamp(g["date"])
         mins = 48 + 5 * max(0, int(g.get("periods", 4)) - 4)
         ph = possessions(g["home_fga"], g["home_oreb"], g["home_tov"], g["home_fta"])
@@ -252,11 +262,24 @@ class League:
         def ff(s, o):
             fga = max(1, g[f"{s}_fga"])
             return {"efg": (g[f"{s}_fgm"] + 0.5 * g[f"{s}_fg3m"]) / fga,
-                    "tov": g[f"{s}_tov"] / poss,
+                    "tov": g[f"{s}_tov"] / poss if g[f"{s}_tov"] else None,     # 0 = not recorded (2017-18)
                     "orb": g[f"{s}_oreb"] / max(1, g[f"{s}_oreb"] + g[f"{o}_dreb"]),
                     "ftr": g[f"{s}_fta"] / fga,
                     "par3": g[f"{s}_fg3a"] / fga,
-                    "rtg": 100.0 * g[f"{s}_pts"] / poss}
+                    "rtg": 100.0 * g[f"{s}_pts"] / poss,
+                    # style-clash stats (offense's view; the d-version is what its defense allows)
+                    "fg3p": g[f"{s}_fg3m"] / max(1, g[f"{s}_fg3a"]),
+                    "fg2p": (g[f"{s}_fgm"] - g[f"{s}_fg3m"]) / max(1, fga - g[f"{s}_fg3a"]),
+                    "ftp": g[f"{s}_ftm"] / max(1, g[f"{s}_fta"]),
+                    "astr": g[f"{s}_ast"] / max(1, g[f"{s}_fgm"]) if g[f"{s}_ast"] else None,
+                    "blkr": dstat[o]["blk"] / max(1, fga - g[f"{s}_fg3a"]),   # its 2s that got blocked
+                    "stlr": dstat[o]["stl"] / poss}                           # its possessions stolen
+        tm = {"home": H, "away": A}
+        dstat = {}
+        for side in ("home", "away"):
+            q = pl[(pl.team == tm[side]) & (pl["min"] > 0)] if len(pl) else pl
+            dstat[side] = {"blk": float(q["blk"].sum()) if len(q) else 0.0,
+                           "stl": float(q["stl"].sum()) if len(q) else 0.0}
         fh, fa = ff("home", "away"), ff("away", "home")
 
         # role points per 100 possessions
@@ -273,9 +296,11 @@ class League:
             d_t = self.team[t]
 
             def ew(k, x):
+                if x is None:                            # stat not recorded for this game
+                    return
                 cur = d_t.get(k, self.base(k))
                 d_t[k] = cur + TEAM_ALPHA * (x - cur)
-            for k in ("efg", "tov", "orb", "ftr", "par3"):
+            for k in STYLE_KEYS:
                 ew(k, mine[k])
                 ew(f"d{k}", theirs[k])
             ew("pace", pace)
@@ -287,13 +312,23 @@ class League:
             for r in ROLES:
                 ew(f"off_{r}", rp[t][r])
                 ew(f"def_{r}", rp[o][r])
-        for k in ("efg", "tov", "orb", "ftr", "par3"):
-            self.lg[k] += LEAGUE_ALPHA * ((fh[k] + fa[k]) / 2 - self.lg[k])
+        for k in STYLE_KEYS:
+            if fh[k] is None or fa[k] is None:
+                continue
+            self.lg[k] = self.lg.get(k, EXTRA0.get(k)) + LEAGUE_ALPHA * ((fh[k] + fa[k]) / 2 - self.lg.get(k, EXTRA0.get(k)))
         self.lg["pace"] += LEAGUE_ALPHA * (pace - self.lg["pace"])
         self.lg["ortg"] += LEAGUE_ALPHA * ((fh["rtg"] + fa["rtg"]) / 2 - self.lg["ortg"])
         self.lg["drtg"] = self.lg["ortg"]
         for r in ROLES:
             self.lg[f"off_{r}"] += LEAGUE_ALPHA * ((rp[H][r] + rp[A][r]) / 2 - self.lg[f"off_{r}"])
+
+
+    def update(self, g: dict, pl: pd.DataFrame, avail_talent: dict, avail_val: dict | None = None):
+        H, A, d = g["home"], g["away"], pd.Timestamp(g["date"])
+        # team box missing (13% of 2016-18 finals in ESPN's archive): no team-stat update at all,
+        # a zero box would read as 0% shooting and drag every style/rating EWMA
+        if min(g.get("home_fga", 0) or 0, g.get("away_fga", 0) or 0) > 0:
+            self._update_team(g, pl)
 
         # players
         imp = []
@@ -349,6 +384,29 @@ def load_raw():
     return g, p, l
 
 
+BOX_COLS = ("fgm", "fga", "fg3m", "fg3a", "ftm", "fta", "oreb", "dreb", "tov", "ast")
+
+
+def repair_box(games: pd.DataFrame, players: pd.DataFrame) -> pd.DataFrame:
+    """ESPN's archive has team boxes that are all zeros (13% of 2016-18 finals), and 2017-18
+    team turnovers/assists that read 1-4 a game (another field). Where the player box has the numbers, rebuild the
+    team stat from the player sums (fga etc. match exactly; tov misses team turnovers, ~1)."""
+    g = games.copy()
+    ps = players[(players["dnp"] == 0)].groupby(["game_id", "team"])[list(BOX_COLS)].sum()
+    for side in ("home", "away"):
+        key = pd.MultiIndex.from_arrays([g["game_id"], g[side]])
+        sums = ps.reindex(key)
+        for c in BOX_COLS:
+            col = f"{side}_{c}"
+            if col not in g:
+                continue
+            ps_v = sums[c].fillna(0).values
+            # zero, or far below the player sum (2017-18 team tov/ast hold ~1-4: a different field)
+            fill = ((g[col].fillna(0) == 0) | (g[col].fillna(0) < 0.6 * ps_v)) & (ps_v > 0)
+            g.loc[fill, col] = sums[c].values[fill.values]
+    return g
+
+
 def build(games=None, players=None, lines=None, return_state=False):
     """Walk all finals; return a per-game feature frame (+ the final League state)."""
     if games is None:
@@ -360,6 +418,7 @@ def build(games=None, players=None, lines=None, return_state=False):
     # 2020 Orlando bubble: no home court for anyone
     games = games.assign(neutral=games["neutral"].fillna(0).astype(int)
                          | games["date"].between("2020-07-30", "2020-10-12").astype(int))
+    games = repair_box(games, players)
     by_game = {k: v for k, v in players.groupby("game_id", sort=False)}
     L = League()
     feats = []

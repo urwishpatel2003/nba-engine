@@ -27,7 +27,7 @@ import pandas as pd
 
 from nba.config import PROC
 from nba.espn import season_of
-from nba.state import ROLES
+from nba.state import ROLES, STYLE_KEYS
 from nba.teams import TEAMS
 
 MIN_EDGE_SPREAD = 4.0
@@ -106,11 +106,21 @@ def team_card(L, team: str, probs: dict, starters=None) -> dict:
                      key=lambda x: (not x["starter"], -x["exp_min"]))
     t = L.team[team]
     prof = {k: round(float(L.tget(team, k)), 4) for k in
-            ("efg", "tov", "orb", "ftr", "par3", "defg", "dtov", "dorb", "dftr", "dpar3", "pace", "ortg", "drtg")}
+            (*STYLE_KEYS, *("d" + k for k in STYLE_KEYS), "pace", "ortg", "drtg")}
     for r in ROLES:
         prof[f"off_{r}"] = round(float(L.tget(team, f"off_{r}")), 1)
         prof[f"def_{r}"] = round(float(L.tget(team, f"def_{r}")), 1)
     return {"team": team, "name": TEAMS.get(team, team), "players": players[:15], "profile": prof}
+
+
+def _team_sd(L) -> dict:
+    """Spread of each style stat across the 30 teams right now (offense and defense pooled),
+    so the page can say how unusual a clash is."""
+    out = {}
+    for k in STYLE_KEYS:
+        v = [float(L.tget(t, k)) for t in TEAMS if t in L.team] + [float(L.tget(t, "d" + k)) for t in TEAMS if t in L.team]
+        out[k] = round(float(np.std(v)) or 1e-6, 5)
+    return out
 
 
 def _hit_rate(table: list, edge: float):
@@ -160,6 +170,8 @@ def build_board(day, L, eng, sched: list[dict], inj: pd.DataFrame, odds: dict, b
                "context": {"rest_home": f["rest_h"], "rest_away": f["rest_a"], "b2b_home": f["b2b_h"],
                            "b2b_away": f["b2b_a"], "pace": round(f["pace"], 1)},
                "injuries": {"home": nh, "away": na},
+               "league": {k: round(float(L.base(k)), 4) for k in (*STYLE_KEYS, "pace")},
+               "league_sd": _team_sd(L),
                "home_win_prob": round(0.5 * (1 + erf(pm / (MARGIN_SD * sqrt(2)))), 3),
                "lineups": {s_: _lineup_view(L, (lu.get(t) or {})) for s_, t in (("home", H), ("away", A))},
                "cards": {"home": team_card(L, H, ph, (lu.get(H) or {}).get("starters")),

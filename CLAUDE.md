@@ -53,6 +53,18 @@ Plus opponent-adjusted ratings, rest, back-to-backs, home court. A ridge fit tur
 (each already in points) into margin and total; `Engine.components` shows where the margin
 comes from. Constants carry inline reasons; keep the reason next to the number when tuning.
 
+## Style clashes (tested 2026-12-01, not in the model)
+
+`state` tracks 3P%, 2P%, FT%, assisted-FG rate, blocked-2s rate and steal rate (offense and
+allowed) next to the four factors, and the snapshot stores `ix_<stat>_<side>` = offense deviation x
+defense deviation for each. Walk-forward, each clash term alone and all together left margin and
+total MAE flat or worse (best: orb, -0.001), so they are shown on the matchup page ("Style
+clashes") but are not model inputs. Re-test before adding any.
+
+**Box-score repair**: ESPN's archive has all-zero team boxes (13% of 2016-18) and 2017-18 team
+tov/ast that read 1-4 a game. `state.repair_box` rebuilds them from player sums, and
+`_update_team` skips games with no box; this moved totals MAE 14.95 -> 14.86 and ATS 49.3 -> 49.5%.
+
 ## Matchup page, lineups, projected box score
 
 - `#/game/<id>/<date>` reads `GET /api/game/<id>`: the board row (one game, one number) plus
