@@ -136,8 +136,11 @@ def run(kind="full", **kw):
     try:
         if kind == "full":
             full_refresh(**kw)
-        if kind == "lineups":                      # pre-tip: injuries + active lists, no odds credits
-            light_refresh(days=[today_et()], fetch_odds=False)
+        if kind == "lineups":                      # pre-tip: injuries + active lists; odds only if stale
+            import os
+            age_min = (time.time() - (odds_mod.cached().get("fetched_at") or 0)) / 60
+            pretip = int(os.environ.get("ODDS_PRETIP_MIN", "30"))   # a closing line within ~30 min of tip
+            light_refresh(days=[today_et()], fetch_odds=pretip > 0 and age_min >= pretip)
         else:
             light_refresh()
         STATUS["last_error"] = None

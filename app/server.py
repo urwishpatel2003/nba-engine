@@ -20,7 +20,8 @@ Scheduler (in-process thread, one gunicorn worker):
   ODDS_REFRESH_MIN=120        light refresh (odds + injuries + boards) every N minutes
                               between 10:00 and 23:00 ET; 0 disables. Each costs 3 Odds-API credits.
   LINEUP_REFRESH_MIN=10       inside 90 min of a tip: injuries + ESPN active lists / starters +
-                              boards, no odds call (free); 0 disables.
+                              boards; 0 disables. Pulls odds too when the last pull is older than
+  ODDS_PRETIP_MIN=30          minutes (the closing line for CLV; ~3 credits per pull, 0 = never).
 """
 from __future__ import annotations
 

@@ -37,7 +37,39 @@ def fetch(api_key: str | None = None) -> dict:
     out = {"fetched_at": time.time(), "remaining": r.headers.get("x-requests-remaining"),
            "used": r.headers.get("x-requests-used"), "games": parse(r.json())}
     CACHE.write_text(json.dumps(out))
+    try:
+        snapshot(out)
+    except Exception as e:                       # history is a nice-to-have; never fail a refresh on it
+        print(f"odds history write failed: {e}", flush=True)
     return out
+
+
+HISTORY = PROC / "odds_history.parquet"
+
+
+def snapshot(od: dict):
+    """Append one row per game per pull: consensus + best prices. This is the line history the
+    closing-line-value numbers are measured on (the archive only has one line per game)."""
+    import pandas as pd
+    rows = []
+    for k, g in (od.get("games") or {}).items():
+        H, A = k.split("|")
+        b = g.get("best") or {}
+        r = {"fetched_at": pd.Timestamp(od["fetched_at"], unit="s", tz="UTC"), "home": H, "away": A,
+             "commence_time": g.get("commence_time"), "spread_home": g.get("spread_home"),
+             "total_line": g.get("total_line"), "ml_home": g.get("ml_home"), "ml_away": g.get("ml_away"),
+             "n_books": g.get("n_books")}
+        for side in ("home", "away", "over", "under"):
+            x = b.get(side) or {}
+            r[f"best_{side}_point"], r[f"best_{side}_price"], r[f"best_{side}_book"] = x.get("point"), x.get("price"), x.get("book")
+        rows.append(r)
+    if not rows:
+        return
+    new = pd.DataFrame(rows)
+    old = pd.read_parquet(HISTORY) if HISTORY.exists() else None
+    df = pd.concat([old, new], ignore_index=True) if old is not None else new
+    cut = pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=400)          # keep a season and change
+    df[pd.to_datetime(df["fetched_at"], utc=True) >= cut].to_parquet(HISTORY, index=False)
 
 
 def parse(events: list) -> dict:
