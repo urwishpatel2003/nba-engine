@@ -179,6 +179,22 @@ are NO best props. Blend fit: logit P(over) = 0.97 x book + 0.14 x model, so the
 little information, not a bettable edge. To earn best props the projection has to beat the close
 (minutes/usage when teammates sit, opponent defense), and be re-tested on these lines (free: they
 are stored on the volume).
+**Props v2 (2026-12-03)**: `nba/props_model.py`, a learned projection (gradient-boosted median +
+mean per stat, walk-forward by season) on point-in-time features: minutes as starter / bench,
+starter tonight, minutes / usage / points / assists / rebounds / 3PA of missing rotation players,
+decayed / season / last-5 per-minute rates, opponent defense by position, pace, rest, market team
+total and spread. P(over) = sd = a*mu^k + logistic calibration on 2019-20..2022-23 walk-forward
+seasons (`props_v2_cal.json`); walk-forward predictions 2023-24 on in `props_v2_wf.parquet`. The
+full refresh (and boot, if missing) fits the live models on Railway; `predict_board` builds the
+same frame with tonight's rows (~25 s). Real-line test (same 297 games, 17,575 lines): MAE median
+vs line pts 4.885 vs 4.833, reb 1.952 vs 1.978, ast 1.479 vs 1.495, threes 1.075 vs 1.139; blend
+logit P(over) = 0.79 book + 0.29 model. Overs lose or are flat at every edge. Unders win in both
+halves: reb >= .10 +6.4% (n=857), ast >= .10 +8.4% (686), threes >= .10 +7.7% (675), pts >= .15
++6.1% (286), at the median closing price. All unders blindly lose (-1.4 to -4.4%), so it is the
+selection. Caveats: the test knows who actually played and started (the close does too), so best
+props need the team's posted active list; floor choice saw these lines (both-halves rule is the
+guard). Best = `BEST_FLOORS` (unders only) AND the daily gate still passes, top `MAX_BEST` (10) a day.
+`GET /api/props/lines` serves the report. The live ledger is the real test.
 Cost: ~4 credits per game per live pull; `PROPS_REFRESH_MIN` (default 240, 0 = off) between 10:00
 and 22:00 ET.
 

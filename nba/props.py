@@ -37,6 +37,13 @@ MARKETS = {"player_points": "pts", "player_rebounds": "reb", "player_assists": "
 MIN_EDGE = 0.10          # calibrated probability points over the vig-free book price (was raw, see below)
 MIN_PPLAY = 0.95         # best props only for players sure to play
 MIN_BOOKS = 3            # and only on a line at least three books agree on
+# Edge floors per stat x side, set from the v2 real-line test (2026-12-03, 297 games, 17,575 closing
+# lines, graded at the median closing price). Unders only: every over band lost or was flat. Points
+# needs 0.15 because at 0.10 the older half lost (-2.5%). ROI at these floors (older / newer half):
+#   reb UNDER >= .10  +6.4% n=857 (+1.7 / +12.1)   ast UNDER >= .10  +8.4% n=686 (+10.8 / +6.1)
+#   fg3m UNDER >= .10 +7.7% n=675 (+4.7 / +11.5)   pts UNDER >= .15  +6.1% n=286 (+10.4 / +2.6)
+BEST_FLOORS = {"reb|UNDER": 0.10, "ast|UNDER": 0.10, "fg3m|UNDER": 0.10, "pts|UNDER": 0.15}
+MAX_BEST = 10            # biggest edges per day; ROI was flat across edge sizes, so fewer is no worse
 MAX_MIN = 40.0           # same cap as the projected box
 # History: through 2026-12-01 the edge used the RAW model probability, which flagged ~25% of all
 # lined markets as best and went 21-33 on its first graded night (see PROPS.md).
@@ -198,8 +205,10 @@ def qualifies(stat: str, side: str, edge: float, p_play: float, n_books: int, ga
         return True
     if model != "v2":                   # the gate was earned by the v2 projection on real lines
         return False
-    floor = gate.get(f"{stat}|{side}")
-    return floor is not None and edge >= floor
+    k = f"{stat}|{side}"
+    if k not in gate or k not in BEST_FLOORS:   # must still pass the daily re-grade AND be a tested floor
+        return False
+    return edge >= max(gate[k], BEST_FLOORS[k])
 
 
 def price_board(board: dict, props: dict) -> list:
@@ -246,6 +255,7 @@ def price_board(board: dict, props: dict) -> list:
             e_over, e_under = po - mk["p_over_book"], (1 - po) - (1 - mk["p_over_book"])
             side = "OVER" if e_over >= e_under else "UNDER"
             edge = max(e_over, e_under)
+            lu = (g.get("lineups") or {}).get("home" if team == g["home"] else "away") or {}
             out.append({"game_id": g["game_id"], "date": board["date"], "tip_utc": g.get("tip_utc"),
                         "status": g.get("status"), "player_id": p.get("player_id"), "player": p["name"],
                         "team": team, "opp": g["away"] if team == g["home"] else g["home"],
@@ -253,11 +263,18 @@ def price_board(board: dict, props: dict) -> list:
                         "proj_min": round(mins * f, 1), "p_play": pp,
                         "p_over": round(po, 4), "p_over_book": round(mk["p_over_book"], 4),
                         "side": side, "edge": round(edge, 4),
-                        "is_best": qualifies(mk["stat"], side, edge, pp, mk["n_books"], gate,
-                                             "v2" if (pv and cal2) else "v1"),
+                        # the test priced lines 10 min before tip with the real lineups: best props
+                        # wait for the team's active list
+                        "is_best": bool(lu.get("posted")) and qualifies(mk["stat"], side, edge, pp, mk["n_books"],
+                                                                        gate, "v2" if (pv and cal2) else "v1"),
                         "best": mk["best_over"] if side == "OVER" else mk["best_under"],
                         "n_books": mk["n_books"], "model": "v2" if (pv and cal2) else "v1"})
     out.sort(key=lambda r: -r["edge"])
+    n = 0
+    for r in out:                       # cap: the MAX_BEST biggest qualifying edges of the day
+        if r["is_best"]:
+            n += 1
+            r["is_best"] = n <= MAX_BEST
     return out
 
 
@@ -266,7 +283,8 @@ def save(day: str, rows: list, fetched_at=None):
     d.mkdir(exist_ok=True)
     (d / f"{day}.json").write_text(json.dumps({"date": day, "fetched_at": fetched_at, "min_edge": MIN_EDGE,
                                                "rule": {"min_edge": MIN_EDGE, "min_p_play": MIN_PPLAY,
-                                                        "min_books": MIN_BOOKS, "gate": _gate()},
+                                                        "min_books": MIN_BOOKS, "gate": _gate(),
+                                                        "floors": BEST_FLOORS, "max_best": MAX_BEST},
                                                "props": rows}, default=str))
 
 
