@@ -94,6 +94,26 @@ def availability(L, team: str, day, inj: pd.DataFrame, lu: dict | None = None) -
     return probs, notes
 
 
+def _absence_cost(L, eng, meta, ph, pa, pm, nh, na) -> dict:
+    """What each team's absences cost tonight, in points of margin: tonight's projection vs the
+    same game with that team's rotation fully available. The board's "lineup" bar is home minus
+    away, so two short-handed teams can net to ~0; this shows each side on its own. A player out
+    longer than the rotation window (21 days) is not in the rotation at all: his absence is
+    already in the team's recent ratings (and the line), so it is listed as "priced in"."""
+    def margin(h, a):
+        return float(eng.predict(pd.DataFrame([L.snapshot(meta, h, a)])).pred_margin.iloc[0])
+    out = {}
+    for side, probs, notes, sign in (("home", ph, nh, 1), ("away", pa, na, -1)):
+        full = {k: 1.0 for k in probs}
+        alt = margin(full, pa) if side == "home" else margin(ph, full)
+        cost = sign * (alt - pm)                    # points this team loses to its absences
+        missing = [{"name": n["name"], "status": n["status"], "p_play": n["p_play"], "exp_min": n.get("exp_min"),
+                    "priced_in": n["player_id"] not in probs}
+                   for n in notes if n.get("p_play", 1) < 1]
+        out[side] = {"pts": round(cost, 1), "players": missing}
+    return out
+
+
 def _lineup_view(L, lu: dict) -> dict:
     return {"posted": bool(lu.get("posted")), "source": lu.get("starters_src"),
             "starters": [{"player_id": p, "name": L.p_name.get(p, p), "role": L.role(p) if p in L.p_w else ""}
@@ -192,6 +212,7 @@ def build_board(day, L, eng, sched: list[dict], inj: pd.DataFrame, odds: dict, b
         f = L.snapshot(meta, ph, pa)
         F = pd.DataFrame([f])
         p = eng.predict(F).iloc[0]
+        absence = _absence_cost(L, eng, meta, ph, pa, float(p.pred_margin), nh, na)
         comp = eng.components(F).iloc[0]
         pm, pt = float(p.pred_margin), float(p.pred_total)
         comp["hfa"] = float(comp["hfa"]) + float(comp.pop("neutral"))   # venue = one number (0-ish when neutral)
@@ -219,7 +240,7 @@ def build_board(day, L, eng, sched: list[dict], inj: pd.DataFrame, odds: dict, b
                           "inj_home": round(f["inj_h"], 2), "inj_away": round(f["inj_a"], 2)},
                "context": {"rest_home": f["rest_h"], "rest_away": f["rest_a"], "b2b_home": f["b2b_h"],
                            "b2b_away": f["b2b_a"], "pace": round(f["pace"], 1)},
-               "injuries": {"home": nh, "away": na},
+               "injuries": {"home": nh, "away": na}, "absence": absence,
                "league": {k: round(float(L.base(k)), 4) for k in (*STYLE_KEYS, "pace")},
                "spots": {k: (round(float(v), 1) if isinstance(v, float) else v)
                          for k, v in (spots.get(str(g["game_id"])) or {}).items() if k != "game_id"},

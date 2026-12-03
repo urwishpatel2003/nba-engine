@@ -200,6 +200,11 @@ then quote those seasons — any new feature must improve the walk-forward numbe
 - **ESPN projection providers** (accuscore, betegy, numberfire) appear next to sportsbooks in
   odds lists; `MODEL_PROVIDERS` excludes them from the market median.
 - **All-Star / exhibition games** are dropped (`nba.teams.is_nba`).
+- **Lineup bar is home minus away**: two short-handed teams net to ~0 (DET without Cunningham vs
+  MEM without Boozer/Grant/Pippen/Jackson, 2026-12-02: each side -1.8, bar ~0). `slate._absence_cost`
+  puts each team's own cost on the board (`absence`), shown on the matchup page and slate cards. A
+  player out longer than the 21-day rotation window (Duren, 6 weeks) is not in the rotation: his
+  absence is already in the recent team ratings and is listed as "priced in".
 - **Numbers lock at tip**: `build_board` copies a started game's row from the last saved board
   (`locked`) and only updates the score. The Odds API serves in-play lines and the model is refit
   on every deploy, so re-pricing started games made their edges drift. The ledger froze them already.

@@ -109,7 +109,7 @@ function gameCard(g,b){
     ${g.edge!=null?`<div class="gc-edge"><span>ATS lean · edge</span><b>${g.pick_side} ${sg(g.pick_line)} · ${sg(g.edge)}</b></div>`:''}
     <div class="gc-row"><span>Total · model / market</span><b>${f1(g.pred_total)} / ${f1(g.total_line)}</b></div>
     ${g.t_edge!=null&&g.pick_total?`<div class="gc-edge"><span>O/U lean · edge</span><b>${g.pick_total} ${f1(g.total_line)} · ${sg(g.t_edge)}</b></div>`:''}
-    ${oh.length||oa.length?`<div class="gc-row"><span>⚕ Out</span><b style="text-align:right">${[[g.away,oa],[g.home,oh]].filter(x=>x[1].length).map(x=>x[0]+': '+x[1].join(', ')).join(' · ')}</b></div>`:''}
+    ${oh.length||oa.length?`<div class="gc-row"><span>⚕ Out</span><b style="text-align:right">${[[g.away,oa],[g.home,oh]].filter(x=>x[1].length).map(x=>{const c=((g.absence||{})[x[0]===g.home?'home':'away']||{}).pts; return x[0]+(c!=null?` (−${Math.max(0,c).toFixed(1)})`:'')+': '+x[1].join(', ')}).join(' · ')}</b></div>`:''}
     <div class="gc-row"><span>Lineups</span><b>${g.away} ${lst(l.away)} · ${g.home} ${lst(l.home)}</b></div>
     ${fr}
     <div class="gc-row" style="margin-top:6px"><span class="muted">${[g.band_hit!=null?`ATS edges this size: ${pct(g.band_hit)}`:'',g.t_band_hit!=null?`O/U: ${pct(g.t_band_hit)}`:''].filter(Boolean).join(' · ')}${g.band_hit!=null||g.t_band_hit!=null?' in backtest':''}</span><span class="acc">details ›</span></div>
@@ -210,7 +210,8 @@ async function game(id,day){
   h+=sec('Lineups','ESPN active lists + starters, checked every 10 min in the 90 min before tip',`<div class="grid">${lu('away',A)}${lu('home',H)}</div>
    <p class="note">Once ESPN posts tonight's active list, anyone not on it is out of the projection and anyone dressed counts as playing; a starter back from injury is added to the rotation. Starters get starter minutes in the box score below.</p>`);
   // 03 margin
-  h+=sec('Where the margin comes from','points toward '+H,compBars(g.components));
+  const ab=g.absence||{}, abLine=(t,x)=>x?`<b>${t} ${x.pts>0?'−'+x.pts.toFixed(1):'0.0'} pts</b> ${x.players.length?'('+x.players.map(p=>p.name+(p.priced_in?' <span class="muted">— out for weeks, already in recent ratings</span>':p.p_play>0?' '+Math.round(100*p.p_play)+'%':' out')).join(', ')+')':'(full strength)'}`:'';
+  h+=sec('Where the margin comes from','points toward '+H,compBars(g.components)+(g.absence?`<p class="note">What absences cost each team tonight (vs its rotation at full strength): ${abLine(g.away,ab.away)} · ${abLine(H,ab.home)}. The Lineup and Plus-minus bars are home minus away, so two short-handed teams can net out near zero.</p>`:''));
   // 04 units
   h+=sec('Position vs position','guards · wings · bigs',`<table><tr><th>Unit</th><th>${A} proj pts/100</th><th>${H} proj pts/100</th><th>${A} talent</th><th>${H} talent</th></tr>`+
      Object.entries(g.units).map(([r,u])=>`<tr><td>${R3[r]}</td><td class="${u.away>u.home?'good':''}">${f1(u.away)}</td><td class="${u.home>u.away?'good':''}">${f1(u.home)}</td><td>${sg(u.talent_away)}</td><td>${sg(u.talent_home)}</td></tr>`).join('')+
