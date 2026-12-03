@@ -188,7 +188,7 @@ def _gate() -> dict | None:
         return None
 
 
-def qualifies(stat: str, side: str, edge: float, p_play: float, n_books: int, gate=None) -> bool:
+def qualifies(stat: str, side: str, edge: float, p_play: float, n_books: int, gate=None, model: str = "v2") -> bool:
     """A best prop: calibrated edge >= MIN_EDGE, the player sure to play (P >= MIN_PPLAY: an
     uncertain player's teammates' minutes are uncertain too), a real consensus (>= MIN_BOOKS), and,
     once the historical-lines backtest exists, an edge band that beat break-even there."""
@@ -196,6 +196,8 @@ def qualifies(stat: str, side: str, edge: float, p_play: float, n_books: int, ga
         return False
     if gate is None:
         return True
+    if model != "v2":                   # the gate was earned by the v2 projection on real lines
+        return False
     floor = gate.get(f"{stat}|{side}")
     return floor is not None and edge >= floor
 
@@ -206,6 +208,13 @@ def price_board(board: dict, props: dict) -> list:
     Questionable player at P(plays) x minutes, which priced a .6 player at 60% of his line and
     made his UNDER look like a lock."""
     sdp, cal, gate = _sd_params(), _cal(), _gate()
+    v2, cal2 = {}, None
+    try:                                   # v2: learned, lineup-aware projection (nba/props_model.py)
+        from nba import props_model
+        cal2 = props_model.load_cal()
+        v2 = props_model.predict_board([board]) if cal2 else {}
+    except Exception as e:
+        print(f"props v2 failed, using the box projection: {e}", flush=True)
     out = []
     for g in board.get("games", []):
         ev = (props.get("events") or {}).get(f"{g['home']}|{g['away']}")
@@ -227,7 +236,13 @@ def price_board(board: dict, props: dict) -> list:
             if 0 < pp < 1 and mins > 0:
                 f = min(1 / pp, MAX_MIN / mins)        # minutes if he plays, capped like the box
             mean = float(p.get(mk["stat"], 0.0)) * f
-            po = p_over(mean, mk["line"], mk["stat"], sdp, cal)
+            pv = v2.get((str(g["game_id"]), str(p.get("player_id"))))
+            if pv and cal2:
+                from nba import props_model
+                mean = pv[f"mu_{mk['stat']}"]
+                po = float(props_model.p_over(mean, pv[f"med_{mk['stat']}"], mk["line"], mk["stat"], cal2)[0])
+            else:
+                po = p_over(mean, mk["line"], mk["stat"], sdp, cal)
             e_over, e_under = po - mk["p_over_book"], (1 - po) - (1 - mk["p_over_book"])
             side = "OVER" if e_over >= e_under else "UNDER"
             edge = max(e_over, e_under)
@@ -238,9 +253,10 @@ def price_board(board: dict, props: dict) -> list:
                         "proj_min": round(mins * f, 1), "p_play": pp,
                         "p_over": round(po, 4), "p_over_book": round(mk["p_over_book"], 4),
                         "side": side, "edge": round(edge, 4),
-                        "is_best": qualifies(mk["stat"], side, edge, pp, mk["n_books"], gate),
+                        "is_best": qualifies(mk["stat"], side, edge, pp, mk["n_books"], gate,
+                                             "v2" if (pv and cal2) else "v1"),
                         "best": mk["best_over"] if side == "OVER" else mk["best_under"],
-                        "n_books": mk["n_books"]})
+                        "n_books": mk["n_books"], "model": "v2" if (pv and cal2) else "v1"})
     out.sort(key=lambda r: -r["edge"])
     return out
 

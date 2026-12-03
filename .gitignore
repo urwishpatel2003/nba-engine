@@ -9,3 +9,5 @@ data/processed/*
 !data/processed/model.json
 !data/processed/props_model.json
 !data/processed/rapm_cache.pkl
+!data/processed/props_v2_wf.parquet
+!data/processed/props_v2_cal.json
