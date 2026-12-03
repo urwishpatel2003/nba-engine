@@ -207,6 +207,17 @@ def frame(players: pd.DataFrame, games: pd.DataFrame, lines: pd.DataFrame | None
     # targets (no box yet) take the defense's latest value: merge_asof by date on (opp, bucket)
     od = agg[["opp", "bucket", "date", "game_id"] + [f"od_{s_}" for s_ in ("pts", "reb", "ast", "fg3m")]]
     q = q.merge(od.drop(columns="date"), on=["game_id", "opp", "bucket"], how="left")
+    if q.is_target.any():                 # a target game has no box yet: the defense's latest value
+        last = {}
+        for s_ in ("pts", "reb", "ast", "fg3m"):
+            lgall = agg.groupby("bucket")[f"rt_{s_}"].mean()
+            cur = agg.groupby(["opp", "bucket"])[f"rt_{s_}"].apply(lambda x: x.ewm(alpha=0.06).mean().iloc[-1])
+            last[f"od_{s_}"] = cur / cur.index.get_level_values(1).map(lgall).values
+        L = pd.DataFrame(last).reset_index()
+        t = q.is_target
+        fill = q.loc[t, ["opp", "bucket"]].merge(L, on=["opp", "bucket"], how="left")
+        for c in last:
+            q.loc[t, c] = fill[c].values
     # market
     if lines is not None:
         l = lines[["game_id", "spread_home", "total_line"]]
