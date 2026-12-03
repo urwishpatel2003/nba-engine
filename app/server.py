@@ -220,21 +220,24 @@ def _scheduler():
         time.sleep(60)
 
 
-def _props_history():
-    """One-off: historical prop lines -> best-prop gate (nba/props_lines.py). Runs when
-    PROPS_HISTORY_CREDITS > 0; the fetch resumes, so a restart costs nothing twice."""
+def _props_boot():
+    """On boot: fit the v2 prop models if the volume has none, then (re)grade the historical prop
+    lines and refresh the best-prop gate (nba/props_lines.py; fetches only while
+    PROPS_HISTORY_CREDITS has budget left, and resumes, so a restart costs nothing twice)."""
     time.sleep(90)
     try:
-        from nba import props_lines
+        from nba import props_lines, props_model
+        if not props_model.MODEL.exists():
+            with pipeline._LOCK:
+                props_model.fit_live(log=pipeline.log)
         props_lines.run()
     except Exception as e:
-        pipeline.log(f"props history failed: {e}")
+        pipeline.log(f"props boot failed: {e}")
 
 
 if os.environ.get("SCHEDULER", "1") == "1" and not os.environ.get("NBA_NO_SCHEDULER"):
     threading.Thread(target=_scheduler, daemon=True).start()
-    if int(os.environ.get("PROPS_HISTORY_CREDITS", "0") or 0) > 0:
-        threading.Thread(target=_props_history, daemon=True).start()
+    threading.Thread(target=_props_boot, daemon=True).start()
 
 
 if __name__ == "__main__":

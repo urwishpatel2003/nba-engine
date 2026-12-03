@@ -163,9 +163,30 @@ def priced(P: pd.DataFrame | None = None) -> pd.DataFrame:
     h["key"] = h["player"].map(_norm_name)
     x = h.merge(P, on=["game_id", "key"], how="inner", suffixes=("", "_p"))
     sdp, cal = _sd_params(), _cal()
-    x["proj"] = [r[f"proj_{r['stat']}"] for r in x.to_dict("records")]
     x["actual"] = [r[r["stat"]] for r in x.to_dict("records")]
-    x["p_over"] = [p_over(m, l, s, sdp, cal) for m, l, s in zip(x.proj, x.line, x.stat)]
+    from nba import props_model
+    cal2 = props_model.load_cal()
+    W = pd.read_parquet(props_model.WF) if props_model.WF.exists() else None
+    if W is None:                                   # seeded copy (new file on an old volume)
+        from nba.config import ROOT
+        f = ROOT / "data_seed" / "processed" / props_model.WF.name
+        W = pd.read_parquet(f) if f.exists() else None
+    if W is not None and cal2:
+        # v2: walk-forward predictions (each season from models fit on earlier seasons only)
+        W["player_id"] = W.player_id.astype(str)
+        x["player_id"] = x.player_id.astype(str)
+        x = x.merge(W[["game_id", "player_id"] + [c for c in W if c[:3] in ("mu_", "med")]],
+                    on=["game_id", "player_id"], how="inner")
+        x["proj"] = [r[f"mu_{r['stat']}"] for r in x.to_dict("records")]
+        x["med"] = [r[f"med_{r['stat']}"] for r in x.to_dict("records")]
+        x["p_over"] = np.concatenate([props_model.p_over([m], [md], [l], s, cal2) for m, md, l, s
+                                      in zip(x.proj, x.med, x.line, x.stat)]) if len(x) else []
+        x["model"] = "v2"
+    else:
+        x["proj"] = [r[f"proj_{r['stat']}"] for r in x.to_dict("records")]
+        x["med"] = x["proj"]
+        x["p_over"] = [p_over(m, l, s, sdp, cal) for m, l, s in zip(x.proj, x.line, x.stat)]
+        x["model"] = "v1"
     eo = x.p_over - x.p_over_book
     x["side"] = np.where(eo >= 0, "OVER", "UNDER")
     x["edge"] = eo.abs()
@@ -190,7 +211,9 @@ def report(x: pd.DataFrame) -> dict:
     mid = x.date.sort_values().iloc[len(x) // 2]
     out = {"n": int(len(x)), "games": int(x.game_id.nunique()), "dates": [x.date.min(), x.date.max()],
            "split_date": mid, "all": _rec(x),
+           "model": str(x.model.iloc[0]) if len(x) else None,
            "mae": {s: {"model": round(float((d.proj - d.actual).abs().mean()), 3),
+                       "model_median": round(float((d.med - d.actual).abs().mean()), 3),
                        "line": round(float((d.line - d.actual).abs().mean()), 3), "n": int(len(d))}
                    for s, d in x.groupby("stat")},
            "bands": {}, "gate": {}}
@@ -243,9 +266,9 @@ def run(budget: int | None = None, dump: bool | None = None):
     x = priced(P)
     rep = report(x)
     OUT.write_text(json.dumps(rep, indent=1, default=str))
-    _log(f"PROPSBT {rep['n']} lined markets, {rep['games']} games {rep['dates']}: all {rep['all']} blend {rep['blend']}")
+    _log(f"PROPSBT model {rep.get('model')}: {rep['n']} lined markets, {rep['games']} games {rep['dates']}: all {rep['all']} blend {rep['blend']}")
     for k, v in rep["mae"].items():
-        _log(f"PROPSBT mae {k}: model {v['model']} line {v['line']} (n={v['n']})")
+        _log(f"PROPSBT mae {k}: model mean {v['model']} median {v['model_median']} line {v['line']} (n={v['n']})")
     for k, rows in rep["bands"].items():
         _log(f"PROPSBT {k}: " + " | ".join(f">={r['floor']}: {r['n']} {r['hit']} roi {r['roi']} (old {r['older']['roi']} new {r['newer']['roi']})" for r in rows))
     _log(f"PROPSBT gate {rep['gate']}")

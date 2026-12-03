@@ -114,7 +114,8 @@ def full_refresh(fetch=True):
     try:
         from nba import props_backtest
         props_backtest.OUT.write_text(json.dumps(props_backtest.report(props_backtest.build()), indent=1))
-        from nba import props_lines
+        from nba import props_lines, props_model
+        props_model.fit_live(log=log)                  # v2 player projections for live props
         if props_lines.HIST.exists():
             props_lines.run(budget=0, dump=False)      # re-grade the historical lines, refresh the gate
     except Exception as e:
