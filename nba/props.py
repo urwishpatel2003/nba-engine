@@ -307,36 +307,82 @@ def freeze_started(statuses: dict):
     led.to_parquet(LEDGER, index=False)
 
 
-def grade() -> dict:
+def _graded() -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Frozen ledger rows of finished games: (graded rows, voided rows = player did not play)."""
     from nba.config import RAW
     if not LEDGER.exists():
-        return {"n": 0}
+        return pd.DataFrame(), pd.DataFrame()
     led = pd.read_parquet(LEDGER)
-    led = led[led["frozen"].astype(bool)]
-    pl = pd.read_parquet(RAW / "players.parquet")
+    led = led[led["frozen"].astype(bool)].copy()
+    pl = pd.read_parquet(RAW / "players.parquet",
+                         columns=["game_id", "player_id", "min", "pts", "reb", "ast", "fg3m", "dnp"])
     pl["player_id"] = pl["player_id"].astype(str)
-    x = led.merge(pl[["game_id", "player_id", "min", "pts", "reb", "ast", "fg3m", "dnp"]],
-                  on=["game_id", "player_id"], how="inner")
-    x = x[(x["dnp"] == 0) & (x["min"] > 0)]                 # did not play = void, like the books
+    pl["game_id"] = pl["game_id"].astype(str)
+    led["player_id"] = led["player_id"].astype(str)
+    led["game_id"] = led["game_id"].astype(str)
+    led = led[led["game_id"].isin(set(pl["game_id"]))]       # only finals
+    x = led.merge(pl, on=["game_id", "player_id"], how="left")
+    played = (x["dnp"].fillna(1) == 0) & (x["min"].fillna(0) > 0)
+    void = x[~played].copy()                                  # did not play = void, like the books
+    x = x[played].copy()
     if not len(x):
-        return {"n": 0}
+        return x, void
     x["actual"] = [r[r["stat"]] for r in x.to_dict("records")]
     diff = np.where(x["side"] == "OVER", x["actual"] - x["line"], x["line"] - x["actual"])
     x["win"] = pd.Series(np.where(diff > 0, True, np.where(diff < 0, False, None)), index=x.index, dtype=object)
-    bd = np.where(x["side"] == "OVER", x["actual"] - x["best_line"], x["best_line"] - x["actual"])
-    pr = pd.to_numeric(x["best_price"], errors="coerce")
+    bl = pd.to_numeric(x["best_line"], errors="coerce").fillna(x["line"])
+    bd = np.where(x["side"] == "OVER", x["actual"] - bl, bl - x["actual"])
+    pr = pd.to_numeric(x["best_price"], errors="coerce").fillna(-110)
     win_u = np.where(pr > 0, pr / 100, 100 / pr.abs())
     x["units"] = np.where(bd > 0, win_u, np.where(bd < 0, -1.0, 0.0))
+    x["is_best"] = x["is_best"].fillna(False).astype(bool)
+    return x, void
 
-    def rec(d):
-        w = d["win"].dropna().astype(bool)
-        return {"n": int(len(w)), "w": int(w.sum()), "l": int((~w).sum()),
-                "pct": round(float(w.mean()), 4) if len(w) else None,
-                "units": round(float(d["units"].sum()), 2)}
-    out = {"n": int(len(x)), "best": rec(x[x["is_best"].astype(bool)]), "all": rec(x),
-           "by_stat": {s: {"best": rec(d[d["is_best"].astype(bool)]), "all": rec(d)} for s, d in x.groupby("stat")},
-           "rows": x[x["is_best"].astype(bool)].sort_values("date", ascending=False).head(300)[
-               ["date", "player", "team", "opp", "stat", "side", "line", "proj", "p_over", "p_over_book", "edge",
-                "best_line", "best_price", "best_book", "actual", "win", "units"]].astype(object)
-           .where(lambda d: d.notna(), None).to_dict("records")}
-    return out
+
+def _rec(d: pd.DataFrame) -> dict:
+    if not len(d):
+        return {"n": 0, "w": 0, "l": 0, "p": 0, "pct": None, "units": 0.0}
+    w = d["win"].dropna().astype(bool)
+    return {"n": int(len(w)), "w": int(w.sum()), "l": int((~w).sum()), "p": int(d["win"].isna().sum()),
+            "pct": round(float(w.mean()), 4) if len(w) else None,
+            "units": round(float(d["units"].sum()), 2)}
+
+
+ROW_COLS = ["date", "game_id", "player", "team", "opp", "stat", "side", "line", "proj", "p_over", "p_over_book",
+            "edge", "best_line", "best_price", "best_book", "is_best", "actual", "win", "units"]
+
+
+def _rows(d: pd.DataFrame) -> list:
+    return d[ROW_COLS].astype(object).where(lambda v: v.notna(), None).to_dict("records")
+
+
+def grade() -> dict:
+    x, void = _graded()
+    if not len(x):
+        return {"n": 0, "days": []}
+    best = x[x["is_best"]]
+    days = []
+    for day, d in sorted(x.groupby("date"), key=lambda t: str(t[0]), reverse=True):
+        v = void[void["date"] == day] if len(void) else void
+        days.append({"date": str(day), "all": _rec(d), "best": _rec(d[d["is_best"]]),
+                     "over": _rec(d[d["side"] == "OVER"]), "under": _rec(d[d["side"] == "UNDER"]),
+                     "by_stat": {s: _rec(g) for s, g in d.groupby("stat")}, "void": int(len(v)),
+                     "games": int(d["game_id"].nunique())})
+    return {"n": int(len(x)), "best": _rec(best), "all": _rec(x), "void": int(len(void)),
+            "over": _rec(x[x["side"] == "OVER"]), "under": _rec(x[x["side"] == "UNDER"]),
+            "by_stat": {s: {"best": _rec(d[d["is_best"]]), "all": _rec(d)} for s, d in x.groupby("stat")},
+            "by_edge": [{"min": lo, "max": hi, **_rec(x[(x["edge"] >= lo) & (x["edge"] < hi)])}
+                        for lo, hi in ((0, 0.05), (0.05, 0.10), (0.10, 0.15), (0.15, 9))],
+            "days": days,
+            "rows": _rows(best.sort_values("date", ascending=False).head(300))}
+
+
+def grade_day(day: str) -> dict:
+    """Every graded prop of one date (and the voids), biggest edge first."""
+    x, void = _graded()
+    d = x[x["date"].astype(str) == day] if len(x) else x
+    v = void[void["date"].astype(str) == day] if len(void) else void
+    rows = _rows(d.sort_values(["is_best", "edge"], ascending=False)) if len(d) else []
+    voids = (v[["player", "team", "opp", "stat", "side", "line"]].astype(object)
+             .where(lambda t: t.notna(), None).to_dict("records")) if len(v) else []
+    return {"date": day, "rows": rows, "void": voids}
