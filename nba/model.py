@@ -46,7 +46,11 @@ STYLE_PPP = {"intercept": 0.291, "efg": 1.497, "tov": -1.218, "orb": 0.519, "ftr
 # part of an absence that has lasted a while. The page shows the two as one "lineup" bar.
 # "rapm" (plus-minus ratings of who is available, nba/rapm.py) added 2026-12-02: margin MAE
 # 10.669 -> 10.596 walk-forward.
-MARGIN_FEATURES = ["talent", "val", "lost", "rapm", "pos_G", "pos_W", "pos_B", "units", "style", "ratings",
+# "miss" (value of tonight's absences from the recent rotation, state.League.missing) added 2026-12-02:
+# walk-forward residuals fell 0.10 pt per unit of missing value (t=-4) while the line's did not, i.e.
+# absences were under-priced. Tune MAE 10.4881 -> 10.4853; held-out 2024-25+: games with a 5+ unit
+# star gap MAE 11.406 -> 11.379, ATS edge >= 4 51.6% -> 52.8%.
+MARGIN_FEATURES = ["talent", "val", "lost", "miss", "rapm", "pos_G", "pos_W", "pos_B", "units", "style", "ratings",
                    "rest", "b2b_h", "b2b_a", "neutral"]
 TOTAL_FEATURES = ["t_units", "t_style", "t_ratings", "t_pace", "t_env", "t_talent", "t_b2b", "t_3pt"]
 RIDGE_ALPHA = 25.0     # strong-ish: layers are collinear (all measure team quality); shrink, don't pick
@@ -67,7 +71,8 @@ def design(F: pd.DataFrame) -> pd.DataFrame:
     X["injury"] = F.inj_h - F.inj_a                     # kept for reference; not in MARGIN_FEATURES
     X["val"] = F.val_h - F.val_a                        # available value, not re-spread (state.League.value)
     X["lost"] = F.lost_h - F.lost_a                     # value missing vs each team's recent norm
-    X["rapm"] = F.rapm_h - F.rapm_a if "rapm_h" in F else 0.0   # plus-minus value available (nba/rapm.py)
+    X["rapm"] = F.rapm_h - F.rapm_a if "rapm_h" in F else 0.0     # plus-minus value available (nba/rapm.py)
+    X["miss"] = F.miss_h - F.miss_a if "miss_h" in F else 0.0     # absences from the rotation (state.League.missing)
     for r in ("G", "W", "B"):
         X[f"pos_{r}"] = F[f"t{r}_h"] - F[f"t{r}_a"]
     X["units"] = (F.pos_h - F.pos_a) * pace
@@ -125,7 +130,7 @@ class Engine:
         C = zm * self.m.coef_
         C["hfa"] = self.m.intercept_
         if "val" in C and "lost" in C:                  # one bar: who is available tonight
-            C["lineup"] = C.pop("val") + C.pop("lost")
+            C["lineup"] = C.pop("val") + C.pop("lost") + (C.pop("miss") if "miss" in C else 0.0)
         return C
 
     def _fm(self) -> list:

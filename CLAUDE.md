@@ -56,6 +56,13 @@ NBA_NO_SCHEDULER=1 python -m app.server   # http://localhost:5000
    10.69 -> 10.62, ATS 49.5 -> 50.1% (edge >= 3: 51.1%). `LAM`/`HALF_DAYS` came off a small grid
    that included graded seasons.
 
+6. **Tonight's absences** (`League.missing`, feature `miss`, added 2026-12-02): value of the
+   recent rotation (21 days) who are out tonight, min(exp_min, 40)/48 x (impact36 - replacement).
+   Walk-forward residuals fell 0.10 pt per unit of missing value (t=-4) while the closing line's did
+   not: the engine under-charged absences. Tune MAE 10.4881 -> 10.4853; held out 2024-25+: games with
+   a 5+ unit star gap MAE 11.406 -> 11.379, ATS edge >= 4 51.6 -> 52.8% (n=233). Cunningham out now
+   costs DET ~2.1 pts (was 1.8). Part of the "Lineup" bar.
+
 Plus opponent-adjusted ratings, rest, back-to-backs, home court. A ridge fit turns the layers
 (each already in points) into margin and total; `Engine.components` shows where the margin
 comes from. Constants carry inline reasons; keep the reason next to the number when tuning.
@@ -200,6 +207,11 @@ then quote those seasons — any new feature must improve the walk-forward numbe
 - **ESPN projection providers** (accuscore, betegy, numberfire) appear next to sportsbooks in
   odds lists; `MODEL_PROVIDERS` excludes them from the market median.
 - **All-Star / exhibition games** are dropped (`nba.teams.is_nba`).
+- **Lineup bar is home minus away**: two short-handed teams net to ~0 (DET without Cunningham vs
+  MEM without Boozer/Grant/Pippen/Jackson, 2026-12-02: each side -1.8, bar ~0). `slate._absence_cost`
+  puts each team's own cost on the board (`absence`), shown on the matchup page and slate cards. A
+  player out longer than the 21-day rotation window (Duren, 6 weeks) is not in the rotation: his
+  absence is already in the recent team ratings and is listed as "priced in".
 - **Numbers lock at tip**: `build_board` copies a started game's row from the last saved board
   (`locked`) and only updates the score. The Odds API serves in-play lines and the model is refit
   on every deploy, so re-pricing started games made their edges drift. The ledger froze them already.
