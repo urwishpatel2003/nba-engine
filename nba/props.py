@@ -43,7 +43,8 @@ MIN_BOOKS = 3            # and only on a line at least three books agree on
 #   reb UNDER >= .10  +6.4% n=857 (+1.7 / +12.1)   ast UNDER >= .10  +8.4% n=686 (+10.8 / +6.1)
 #   fg3m UNDER >= .10 +7.7% n=675 (+4.7 / +11.5)   pts UNDER >= .15  +6.1% n=286 (+10.4 / +2.6)
 BEST_FLOORS = {"reb|UNDER": 0.10, "ast|UNDER": 0.10, "fg3m|UNDER": 0.10, "pts|UNDER": 0.15}
-MAX_BEST = 10            # biggest edges per day; ROI was flat across edge sizes, so fewer is no worse
+MAX_PER_GAME = 5         # Uvi 2026-12-03: 3-5 a game at most; the biggest edges in each game
+BEST_PRICE = (-150, 150)  # Uvi 2026-12-03: only lines priced -150..+150 (median price of the side)
 MAX_MIN = 40.0           # same cap as the projected box
 # History: through 2026-12-01 the edge used the RAW model probability, which flagged ~25% of all
 # lined markets as best and went 21-33 on its first graded night (see PROPS.md).
@@ -195,6 +196,15 @@ def _gate() -> dict | None:
         return None
 
 
+def in_price(price) -> bool:
+    """American price inside BEST_PRICE (-150..+150). -100 and +100 are the same even money."""
+    try:
+        price = float(price)
+    except (TypeError, ValueError):
+        return False
+    return BEST_PRICE[0] <= price <= BEST_PRICE[1]
+
+
 def qualifies(stat: str, side: str, edge: float, p_play: float, n_books: int, gate=None, model: str = "v2") -> bool:
     """A best prop: calibrated edge >= MIN_EDGE, the player sure to play (P >= MIN_PPLAY: an
     uncertain player's teammates' minutes are uncertain too), a real consensus (>= MIN_BOOKS), and,
@@ -266,15 +276,16 @@ def price_board(board: dict, props: dict) -> list:
                         # the test priced lines 10 min before tip with the real lineups: best props
                         # wait for the team's active list
                         "is_best": bool(lu.get("posted")) and qualifies(mk["stat"], side, edge, pp, mk["n_books"],
-                                                                        gate, "v2" if (pv and cal2) else "v1"),
+                                                                        gate, "v2" if (pv and cal2) else "v1")
+                                   and in_price(mk.get("med_over" if side == "OVER" else "med_under")),
                         "best": mk["best_over"] if side == "OVER" else mk["best_under"],
                         "n_books": mk["n_books"], "model": "v2" if (pv and cal2) else "v1"})
     out.sort(key=lambda r: -r["edge"])
-    n = 0
-    for r in out:                       # cap: the MAX_BEST biggest qualifying edges of the day
+    n = {}
+    for r in out:                       # cap: the MAX_PER_GAME biggest qualifying edges of each game
         if r["is_best"]:
-            n += 1
-            r["is_best"] = n <= MAX_BEST
+            n[r["game_id"]] = n.get(r["game_id"], 0) + 1
+            r["is_best"] = n[r["game_id"]] <= MAX_PER_GAME
     return out
 
 
@@ -284,7 +295,8 @@ def save(day: str, rows: list, fetched_at=None):
     (d / f"{day}.json").write_text(json.dumps({"date": day, "fetched_at": fetched_at, "min_edge": MIN_EDGE,
                                                "rule": {"min_edge": MIN_EDGE, "min_p_play": MIN_PPLAY,
                                                         "min_books": MIN_BOOKS, "gate": _gate(),
-                                                        "floors": BEST_FLOORS, "max_best": MAX_BEST},
+                                                        "floors": BEST_FLOORS, "max_per_game": MAX_PER_GAME,
+                                                        "price": list(BEST_PRICE)},
                                                "props": rows}, default=str))
 
 
