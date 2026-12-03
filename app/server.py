@@ -116,6 +116,15 @@ def props_api():
     return jsonify(d)
 
 
+@app.get("/api/props/lines")
+def props_lines_report():
+    """Historical prop-lines test (nba/props_lines.py): the report and best-prop gate as JSON."""
+    f = PROC / "props_lines_backtest.json"
+    if not f.exists():
+        return jsonify({"n": 0}), 404
+    return app.response_class(f.read_text(), mimetype="application/json")
+
+
 @app.get("/api/props/record")
 def props_record():
     from nba import props as props_mod
