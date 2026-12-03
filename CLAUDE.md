@@ -84,6 +84,25 @@ before the game (who played in the team's previous game) is 49.9%, and `played >
 garbage-time usage. Live, the active list is known ~30-60 min pre-tip and the close usually has it.
 Only the live ledger can show a lineup-timing edge; don't quote the backtest number.
 
+**Market-anchored spread (tested 2026-12-03, not in the model).** The totals recipe applied to spreads:
+ridge on (margin + spread_home) with the line (spread, spread^2, |spread|, spread x total), every
+non-availability team feature, refs, and point-in-time ATS form (last 5 / 15 cover margins, cover
+streak, last result). Monthly walk-forward, alpha 300..10000 on 2018-19..2023-24: team features corr
++0.008, no band above 50.2%; ATS form alone 52.6% at |pred| >= 1 (n=1,211), so it got the one
+held-out run (2024-25..2026-27): 50.0% (n=268), corr -0.02. Noise. With the backtest's actual
+availability added it reads 54.5% at >= 2 — the known lineup leak, not an edge.
+
+**Opening lines / line movement (tested 2026-12-03, not in the model).** `data/raw/open_lines.parquet`:
+median opening spread and total across ESPN core-API books (`homeTeamOdds.open`, `open.total`), only
+populated from 2023-24 on (4,257 games; pulled through the browser). The open is worse than the close
+(spread MAE 10.97 vs 10.77) and lines move toward the model: an availability-free engine's edge vs
+the open correlates +0.26 with the spread move and +0.41 with the total move. Against the OPEN that
+model hits 53.3% at spread edge >= 4 (n=1,243) and 54.6% at total edge >= 3 (n=2,080) — but the
+win lives in big moves (news, stale opens): totals with |move| <= 3 hit 51.5%, and against a line
+that has made half its move (where a morning bet would sit) spreads 50.2%, totals 50.1%. Spread by
+season at >= 4: 49.4 / 57.3 / 53.5 / 47.0%. Following the move itself: 51.1%. No bettable edge;
+the live ledger's CLV is the right place to watch it.
+
 ## Style clashes (tested 2026-12-01, not in the model)
 
 `state` tracks 3P%, 2P%, FT%, assisted-FG rate, blocked-2s rate and steal rate (offense and
