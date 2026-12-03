@@ -119,7 +119,8 @@ def props_api():
 @app.get("/api/props/record")
 def props_record():
     from nba import props as props_mod
-    return jsonify(props_mod.grade())
+    day = request.args.get("date")
+    return jsonify(props_mod.grade_day(day) if day else props_mod.grade())
 
 
 @app.get("/api/teams")
