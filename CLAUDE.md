@@ -78,6 +78,14 @@ by `pipeline._attach_refs`). Protocol: alpha picked on 2018-19..2023-24, then ON
 Pipeline walk-forward (monthly refits, all graded seasons): MAE 14.330 vs 14.334; >= 2 54.3%
 (n=1,830), >= 3 54.9% (n=526). Edges are small by design; `MIN_EDGE_TOTAL` is 3 on this scale (Uvi's choice).
 
+**Totals add-ons tested 2026-12-03 (not in the model):** team over/under form (last 5/15 games of
+total - line, points for/against vs the implied team total), pace clash, early season, summed
+absences. Tune (alpha 3000) MAE 14.3445 -> 14.3407, but held out 14.2891 -> 14.2938 (worse), so
+none kept. The current model re-checked on the held-out seasons with the `miss` features in: MAE
+14.289 vs market 14.307, O/U at edge >= 3 59.2% (n=196). Extra referee features (crew home-cover
+residual, home-minus-away FTA, possessions, built like `refs.py`): quintile cover/over rates flat,
+held-out corr <= 0.035. Not used.
+
 **Spreads are NOT beaten with pregame information.** A residual GBM with the backtest's
 "who actually played" availability shows 54-60% ATS, but the same model with availability known
 before the game (who played in the team's previous game) is 49.9%, and `played > 0 min` also leaks
