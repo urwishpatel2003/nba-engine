@@ -193,7 +193,10 @@ halves: reb >= .10 +6.4% (n=857), ast >= .10 +8.4% (686), threes >= .10 +7.7% (6
 +6.1% (286), at the median closing price. All unders blindly lose (-1.4 to -4.4%), so it is the
 selection. Caveats: the test knows who actually played and started (the close does too), so best
 props need the team's posted active list; floor choice saw these lines (both-halves rule is the
-guard). Best = `BEST_FLOORS` (unders only) AND the daily gate still passes, top `MAX_BEST` (10) a day.
+guard). Best = `BEST_FLOORS` (unders only) AND the daily gate still passes AND the side's median price is
+inside `BEST_PRICE` (-150..+150), the top `MAX_PER_GAME` (5) edges per game (Uvi 2026-12-03: "3-5 per
+game, odds +150 to -150"; replaced top 10 a day). `props_lines.best_rule` replays it on the real lines
+(`best_rule` in `/api/props/lines`, `PROPSBT rule` log lines).
 `GET /api/props/lines` serves the report. The live ledger is the real test.
 Cost: ~4 credits per game per live pull; `PROPS_REFRESH_MIN` (default 240, 0 = off) between 10:00
 and 22:00 ET.

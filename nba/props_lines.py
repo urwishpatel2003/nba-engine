@@ -230,11 +230,32 @@ def report(x: pd.DataFrame) -> dict:
               and r["roi"] > Z_GATE * r["se"]]
         if ok:
             out["gate"][f"{s}|{side}"] = min(ok)
+    out["best_rule"] = best_rule(x, mid)
     # how much of the model to trust next to the book: logit P = a + b*logit(book) + c*logit(model)
     from nba.props_backtest import _fit_logistic, _logit
     y = ((x.side == "OVER") == (x.win == 1)).astype(float).values      # 1 = went over
     w = _fit_logistic(np.c_[_logit(x.p_over_book.values), _logit(x.p_over.values)], y)
     out["blend"] = {"intercept": round(float(w[0]), 3), "book": round(float(w[1]), 3), "model": round(float(w[2]), 3)}
+    return out
+
+
+def best_rule(x: pd.DataFrame, mid=None) -> dict:
+    """The live best-prop rule replayed on the real lines: BEST_FLOORS (unders only), then the
+    -150..+150 price window (median closing price of the side), then the biggest edges per game."""
+    from nba.props import BEST_FLOORS, BEST_PRICE, MAX_PER_GAME
+    mid = mid or x.date.sort_values().iloc[len(x) // 2]
+    k = x.stat + "|" + x.side
+    q = x[k.isin(BEST_FLOORS) & (x.edge >= k.map(BEST_FLOORS).fillna(9))]
+    pr = q.price.where(~q.price.between(-100, 100, inclusive="neither"), 100.0)
+    variants = {"floors": q, "floors+price": q[pr.between(*BEST_PRICE)]}
+    for cap in sorted({3, MAX_PER_GAME}):
+        v = variants["floors+price"].sort_values("edge", ascending=False)
+        variants[f"floors+price+top{cap}"] = v[v.groupby("game_id").cumcount() < cap]
+    out = {}
+    for name, d in variants.items():
+        out[name] = {**_rec(d), "older": _rec(d[d.date < mid]), "newer": _rec(d[d.date >= mid]),
+                     "per_game": round(len(d) / max(x.game_id.nunique(), 1), 2),
+                     "by_stat": {s: _rec(g) for s, g in d.groupby("stat")}}
     return out
 
 
@@ -272,6 +293,8 @@ def run(budget: int | None = None, dump: bool | None = None):
     for k, rows in rep["bands"].items():
         _log(f"PROPSBT {k}: " + " | ".join(f">={r['floor']}: {r['n']} {r['hit']} roi {r['roi']} (old {r['older']['roi']} new {r['newer']['roi']})" for r in rows))
     _log(f"PROPSBT gate {rep['gate']}")
+    for k, v in rep.get("best_rule", {}).items():
+        _log(f"PROPSBT rule {k}: n {v['n']} ({v['per_game']}/game) hit {v['hit']} roi {v['roi']} se {v['se']} (old {v['older']['roi']} new {v['newer']['roi']})")
     if dump if dump is not None else fetched > 0:
         dump_to_log(x)
     return rep
