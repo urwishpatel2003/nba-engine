@@ -258,6 +258,7 @@ class League:
             norm = getattr(self, "val_ewm", {})           # state pickled before 2026-12-01 lacks it
             f[f"lost_{side}"] = norm.get(t, v) - v         # value missing vs the team's recent norm
             f[f"rapm_{side}"] = self.rapm_value(av)
+            f.update({f"{k}_{side}": v for k, v in self.missing(t, d, av).items()})
         for r in ROLES:
             f[f"t{r}_h"], f[f"t{r}_a"] = sh[f"t_{r}"], sa[f"t_{r}"]
 
@@ -386,6 +387,13 @@ class League:
             self.p_name[pid] = r.name
             if r.pos:
                 self.p_pos[pid] = r.pos
+            if not hasattr(self, "roster"):
+                self.roster = defaultdict(set)
+            old = self.p_team.get(pid)
+            if old != r.team:
+                if old in self.roster:
+                    self.roster[old].discard(pid)
+                self.roster[r.team].add(pid)
             self.p_team[pid] = r.team
             if r.dnp or r.min <= 0:
                 continue
@@ -418,11 +426,32 @@ class League:
             self.gp[t] += 1
 
     # ── live rotation for an upcoming game ───────────────────────────
+    def missing(self, team: str, asof, avail) -> dict:
+        """Who from the recent rotation is NOT available tonight (P(plays) < 1 weights the miss),
+        per player: expected-minutes share x (impact36 - replacement) and x plus-minus rating.
+        miss = total, miss_top = the single biggest absence (a star is not just two role players),
+        miss_pm = the plus-minus value missing."""
+        if not isinstance(avail, dict):
+            avail = {p: 1.0 for p in avail}
+        r = getattr(self, "rapm", {})
+        vals, pms = [], []
+        for p in self.rotation(team, asof):
+            out = 1.0 - min(1.0, max(0.0, avail.get(p, 0.0)))
+            if out <= 0:
+                continue
+            w = min(VAL_MAX_MIN, self.p_min.get(p, 0.0)) / 48.0 * out
+            vals.append(w * (self.rating(p) - REPL_36))
+            pms.append(w * r.get(str(p), 0.0))
+        return {"miss": float(sum(vals)), "miss_top": float(max(vals, default=0.0)),
+                "miss_pm": float(sum(pms))}
+
     def rotation(self, team: str, asof, out_ids: set[str] = frozenset(), days: int = 21) -> list[str]:
         """Players whose most recent game was for `team` within `days`, minus `out_ids`."""
         asof = pd.Timestamp(asof)
-        return [p for p, t in self.p_team.items()
-                if t == team and p in self.p_last and (asof - self.p_last[p]).days <= days
+        roster = getattr(self, "roster", None)
+        cand = sorted(roster.get(team, ())) if roster is not None else [p for p, t in self.p_team.items() if t == team]
+        return [p for p in cand
+                if self.p_team.get(p) == team and p in self.p_last and (asof - self.p_last[p]).days <= days
                 and p not in out_ids and self.p_min.get(p, 0) >= 4]
 
 

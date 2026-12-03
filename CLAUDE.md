@@ -56,6 +56,13 @@ NBA_NO_SCHEDULER=1 python -m app.server   # http://localhost:5000
    10.69 -> 10.62, ATS 49.5 -> 50.1% (edge >= 3: 51.1%). `LAM`/`HALF_DAYS` came off a small grid
    that included graded seasons.
 
+6. **Tonight's absences** (`League.missing`, feature `miss`, added 2026-12-02): value of the
+   recent rotation (21 days) who are out tonight, min(exp_min, 40)/48 x (impact36 - replacement).
+   Walk-forward residuals fell 0.10 pt per unit of missing value (t=-4) while the closing line's did
+   not: the engine under-charged absences. Tune MAE 10.4881 -> 10.4853; held out 2024-25+: games with
+   a 5+ unit star gap MAE 11.406 -> 11.379, ATS edge >= 4 51.6 -> 52.8% (n=233). Cunningham out now
+   costs DET ~2.1 pts (was 1.8). Part of the "Lineup" bar.
+
 Plus opponent-adjusted ratings, rest, back-to-backs, home court. A ridge fit turns the layers
 (each already in points) into margin and total; `Engine.components` shows where the margin
 comes from. Constants carry inline reasons; keep the reason next to the number when tuning.
