@@ -123,8 +123,12 @@ def parse(ev: dict) -> list:
         line = statistics.median([q["line"] for q in qs])
         on = [q for q in qs if q["line"] == line] or qs
         po = [(_ip(q["over"]) / (_ip(q["over"]) + _ip(q["under"]))) for q in on]       # vig-free
-        bo = max(qs, key=lambda q: (-q["line"], q["over"]))                             # lowest line, best price
-        bu = max(qs, key=lambda q: (q["line"], q["under"]))
+        # best number among offers priced inside BEST_PRICE (a half point at -250 is not a better bet
+        # and isn't what Uvi takes), any offer only if none is
+        oo = [q for q in qs if in_price(q["over"])] or qs
+        ou = [q for q in qs if in_price(q["under"])] or qs
+        bo = max(oo, key=lambda q: (-q["line"], q["over"]))                             # lowest line, best price
+        bu = max(ou, key=lambda q: (q["line"], q["under"]))
         out.append({"player": player, "stat": stat, "line": line, "p_over_book": float(np.median(po)),
                     "med_over": _american(np.median([_ip(q["over"]) for q in on])),
                     "med_under": _american(np.median([_ip(q["under"]) for q in on])),
@@ -277,7 +281,8 @@ def price_board(board: dict, props: dict) -> list:
                         # wait for the team's active list
                         "is_best": bool(lu.get("posted")) and qualifies(mk["stat"], side, edge, pp, mk["n_books"],
                                                                         gate, "v2" if (pv and cal2) else "v1")
-                                   and in_price(mk.get("med_over" if side == "OVER" else "med_under")),
+                                   and in_price(mk.get("med_over" if side == "OVER" else "med_under"))
+                                   and in_price((mk["best_over"] if side == "OVER" else mk["best_under"])["price"]),
                         "best": mk["best_over"] if side == "OVER" else mk["best_under"],
                         "n_books": mk["n_books"], "model": "v2" if (pv and cal2) else "v1"})
     out.sort(key=lambda r: -r["edge"])
