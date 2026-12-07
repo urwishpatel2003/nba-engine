@@ -1,0 +1,54 @@
+{
+ "pts": {
+  "sd_a": 2.0858,
+  "sd_k": 0.4356,
+  "coef": [
+   -0.6169,
+   0.5557,
+   0.2252,
+   -0.4944
+  ],
+  "holdout_n": 79701,
+  "holdout_brier_raw": 0.2311,
+  "holdout_brier_cal": 0.2287
+ },
+ "reb": {
+  "sd_a": 1.218,
+  "sd_k": 0.4835,
+  "coef": [
+   -0.1813,
+   0.6733,
+   0.1139,
+   -0.3175
+  ],
+  "holdout_n": 88695,
+  "holdout_brier_raw": 0.2284,
+  "holdout_brier_cal": 0.228
+ },
+ "ast": {
+  "sd_a": 1.0994,
+  "sd_k": 0.5091,
+  "coef": [
+   -0.1269,
+   0.8676,
+   0.078,
+   -0.0578
+  ],
+  "holdout_n": 88695,
+  "holdout_brier_raw": 0.2261,
+  "holdout_brier_cal": 0.2257
+ },
+ "fg3m": {
+  "sd_a": 1.0763,
+  "sd_k": 0.5127,
+  "coef": [
+   -0.126,
+   0.909,
+   0.1462,
+   -0.0781
+  ],
+  "holdout_n": 88695,
+  "holdout_brier_raw": 0.2002,
+  "holdout_brier_cal": 0.1999
+ }
+}
