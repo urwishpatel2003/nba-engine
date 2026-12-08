@@ -158,6 +158,50 @@ def project_team(L, team: str, probs: dict, team_pts: float, game_pace: float, a
             "scale": {"pts": round(float(k_pts), 3), "pace": round(float(k_vol), 3)}, "out": out_}
 
 
+def apply_model_minutes(board: dict, preds: dict) -> int:
+    """Swap the box's re-spread minutes for the learned minutes model (props_model `med_min`:
+    minutes if he plays, from his starter / bench minutes, who is missing, the spread and rest),
+    times P(plays). Replayed on the 37 games of 2026-12-01..07 (773 players who played): MAE
+    4.68 -> 4.35 min; the re-spread had deep bench 4.1 min low and rotation bench 2.2 high, the
+    model +0.3 / -0.4 (starters unchanged, 3.9). No rescale to 240: minutes-if-he-plays x P(plays)
+    sums to ~248 because deep bench who rarely play keep P = 1, and forcing 240 cost the starters
+    a minute (MAE 4.35 -> 4.49). Each player's stats move with his minutes; scoring is then
+    rescaled so the team still scores the board's number. Started (locked) games are left alone."""
+    n = 0
+    for g in board.get("games", []):
+        box = g.get("box") or {}
+        if g.get("locked") or "home" not in box:
+            continue
+        for side in ("home", "away"):
+            t = box[side]
+            ps = t.get("players", [])
+            pts0 = sum(float(p.get("pts", 0) or 0) for p in ps)
+            for p in ps:
+                pv = preds.get((str(g["game_id"]), str(p.get("player_id"))))
+                if not pv or "med_min" not in pv:
+                    continue
+                new = min(float(pv["med_min"]), 42.0) * float(p.get("p_play", 1.0) or 0.0)
+                old = float(p.get("min", 0) or 0)
+                k = new / old if old > 0 else 0.0
+                for s in STATS:
+                    p[s] = round(float(p.get(s, 0) or 0) * k, 2)
+                p["min"] = round(new, 2)
+                n += 1
+            pts1 = sum(float(p.get("pts", 0) or 0) for p in ps)
+            if pts1 > 0 and pts0 > 0:
+                for p in ps:
+                    for s in SCORING:
+                        p[s] = round(float(p.get(s, 0) or 0) * pts0 / pts1, 2)
+            tot = {s: round(sum(float(p.get(s, 0) or 0) for p in ps), 3) for s in STATS + ["min"]}
+            tot["fg_pct"] = tot["fgm"] / tot["fga"] if tot["fga"] else None
+            tot["fg3_pct"] = tot["fg3m"] / tot["fg3a"] if tot["fg3a"] else None
+            tot["ft_pct"] = tot["ftm"] / tot["fta"] if tot["fta"] else None
+            t["totals"] = tot
+            ps.sort(key=lambda p: (not p.get("starter"), -float(p.get("min", 0) or 0)))
+            t["minutes_model"] = True
+    return n
+
+
 # ──── history blocks ─────────────────────────────────────────────────
 def _team_view(g: pd.DataFrame, team: str) -> pd.DataFrame:
     """Each game from `team`'s side: score, opponent, margin, ATS and O/U results."""

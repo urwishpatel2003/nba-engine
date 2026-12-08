@@ -239,10 +239,17 @@ def light_refresh(days=None, fetch_odds=True):
             log(f"lineups failed (using cache): {e}")
             lu = lineups_mod.load()
         b = build_board(d, L, eng, sched, inj, od, bt, lu, upcoming)
+        preds = None
+        try:                                   # learned minutes (and v2 prop means) for the box
+            from nba import props_model, boxscore
+            preds = props_model.predict_board([b])
+            boxscore.apply_model_minutes(b, preds)
+        except Exception as e:
+            log(f"minutes model failed (box keeps the re-spread): {e}")
         save_board(b)
         try:
             props_mod.freeze_started({g["game_id"]: g["status"] for g in sched})
-            rows = props_mod.price_board(b, pr)
+            rows = props_mod.price_board(b, pr, preds)
             props_mod.save(b["date"], rows, pr.get("fetched_at"))
             nb = sum(bool(r.get("is_best")) for r in rows)
             if rows:
