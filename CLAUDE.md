@@ -245,6 +245,17 @@ and 22:00 ET.
   shown on the cards: in the walk-forward the 3-5 pt ATS band covered ~52% and 5-7 ~46%, and the
   totals bands are all at or below 50%.
 
+## Daily review loop (2026-12-08)
+
+A scheduled Claude run every morning (12:23 ET, after the 9 ET refresh grades yesterday) runs
+`python scripts/daily_review.py`: yesterday's and the rolling record by market, margin/total errors vs
+the line, the projected box vs the real box by role (DNP = 0), P(plays) calibration, prop projection
+bias and P(over) calibration by stat x side. A finding is ACTIONABLE only at n >= `MIN_N`, |t| >= 3,
+same sign in both date halves and a minimum size; one night never qualifies. Each component is
+measured only on slates since its last change (`CHANGES` in the script): a PR that changes a component
+updates its date there, so a fixed bias isn't "found" again on pre-fix games. A fix ships only after it
+improves the walk-forward / real-lines test, not the live sample that flagged it.
+
 ## Spread convention (do not get this wrong)
 
 `spread_home` = the HOME team's own line, **negative = home favored** (ESPN and Odds API
