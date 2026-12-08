@@ -184,7 +184,7 @@ mean per stat, walk-forward by season) on point-in-time features: minutes as sta
 starter tonight, minutes / usage / points / assists / rebounds / 3PA of missing rotation players,
 decayed / season / last-5 per-minute rates, opponent defense by position, pace, rest, market team
 total and spread. P(over) = sd = a*mu^k + logistic calibration on 2019-20..2022-23 walk-forward
-seasons (`props_v2_cal.json`); walk-forward predictions 2023-24 on in `props_v2_wf.parquet`. The
+seasons (`props_v3_cal.json`); walk-forward predictions 2023-24 on in `props_v3_wf.parquet`. The
 full refresh (and boot, if missing) fits the live models on Railway; `predict_board` builds the
 same frame with tonight's rows (~25 s). Real-line test (same 297 games, 17,575 lines): MAE median
 vs line pts 4.885 vs 4.833, reb 1.952 vs 1.978, ast 1.479 vs 1.495, threes 1.075 vs 1.139; blend
@@ -198,6 +198,16 @@ inside `BEST_PRICE` (-150..+150), the top `MAX_PER_GAME` (5) edges per game (Uvi
 game, odds +150 to -150"; replaced top 10 a day). `props_lines.best_rule` replays it on the real lines
 (`best_rule` in `/api/props/lines`, `PROPSBT rule` log lines).
 `GET /api/props/lines` serves the report. The live ledger is the real test.
+**Presence leak fix (2026-12-07, files renamed v3)**: live best props went 86-99 (-22 u) in the first
+week; every graded line showed the projection LOW on starters (20-25 pt scorers 2.1 pts under the
+actual). Cause: `n_present` / `pres_min` counted everyone who PLAYED. In history a 13-man night is a
+blowout (starters 27.5 min vs 31.5 on a 10-man night), and live every dressed player (13-14) was
+"present", so every game looked like garbage time. Now both count rotation players only (same
+definition live and in history). Walk-forward MAE pts 4.364 -> 4.382 (the leak had flattered it);
+replaying the week's 1,345 live lines: pts MAE 4.84 -> 4.70, bias on 20-25 pt projections 2.1 -> 0.4.
+The real-lines unders result above came from the leaky model; the re-graded gate decides best props.
+Rule: any history feature built from who played in THAT game is a leak unless the live frame builds
+it the same way from tonight's known list.
 Cost: ~4 credits per game per live pull; `PROPS_REFRESH_MIN` (default 240, 0 = off) between 10:00
 and 22:00 ET.
 

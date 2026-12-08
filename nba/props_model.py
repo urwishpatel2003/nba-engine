@@ -38,9 +38,9 @@ PRIOR_MIN = 60        # minutes of league-rate prior
 MIN_ALPHA = 0.30      # EWMA on minutes
 ROT_GAMES = 10        # rotation = played for the team in its previous ROT_GAMES games
 ROT_MIN = 10.0        # with expected minutes >= this
-MODEL = PROC / "props_model_v2.pkl"            # live models, fit on Railway by the full refresh
-WF = PROC / "props_v2_wf.parquet"               # walk-forward predictions 2023-24 on (lines backtest)
-CAL = PROC / "props_v2_cal.json"                # spread + calibration of P(over), fit 2019-20..2022-23
+MODEL = PROC / "props_model_v3.pkl"            # live models, fit on Railway by the full refresh
+WF = PROC / "props_v3_wf.parquet"               # walk-forward predictions 2023-24 on (lines backtest)
+CAL = PROC / "props_v3_cal.json"                # spread + calibration of P(over), fit 2019-20..2022-23
 LIVE_DAYS = 550                                 # history a live frame reads (features are recent-weighted)
 
 
@@ -181,8 +181,12 @@ def frame(players: pd.DataFrame, games: pd.DataFrame, lines: pd.DataFrame | None
              "miss_reb": sum(v[1] * v[5] for v in miss),
              "miss_fg3a": sum(v[1] * v[6] for v in miss),
              "miss_starters": sum(v[7] for v in miss),
-             "pres_min": sum(v[1] for v in pres) + sum(grp.exp_min[~grp.player_id.isin(cand)].clip(upper=ROT_MIN)),
-             "n_present": len(grp)}
+             # ROTATION players only. Counting everyone who played leaked the result: in history a
+             # 13-man night is a blowout (starters 27.5 min vs 31.5 on a 10-man night), and live
+             # every dressed player is "present", so the model read every game as garbage time and
+             # projected starters 1-2.5 pts low (2026-12-07).
+             "pres_min": sum(v[1] for v in pres),
+             "n_present": len(pres)}
         miss_rows.append(m)
         # update after the game (only with real results)
         for r in grp[~grp.is_target].itertuples():
