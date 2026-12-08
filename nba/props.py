@@ -225,7 +225,7 @@ def qualifies(stat: str, side: str, edge: float, p_play: float, n_books: int, ga
     return edge >= max(gate[k], BEST_FLOORS[k])
 
 
-def price_board(board: dict, props: dict) -> list:
+def price_board(board: dict, props: dict, v2_preds: dict | None = None) -> list:
     """Every lined player market on the board's games, priced against the projected box.
     Means are CONDITIONAL on playing (the books void a DNP): the projected box carries a
     Questionable player at P(plays) x minutes, which priced a .6 player at 60% of his line and
@@ -235,7 +235,7 @@ def price_board(board: dict, props: dict) -> list:
     try:                                   # v2: learned, lineup-aware projection (nba/props_model.py)
         from nba import props_model
         cal2 = props_model.load_cal()
-        v2 = props_model.predict_board([board]) if cal2 else {}
+        v2 = (v2_preds if v2_preds is not None else props_model.predict_board([board])) if cal2 else {}
     except Exception as e:
         print(f"props v2 failed, using the box projection: {e}", flush=True)
     out = []

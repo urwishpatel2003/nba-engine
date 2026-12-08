@@ -220,6 +220,11 @@ and 22:00 ET.
   P(plays) re-spread to 240 (starters-first when the rotation is over-full, `TOP_DOWN`), per-minute
   rates from the last 25 games shrunk to the league rate, points scaled to the board's team score,
   volume stats to the projected pace.
+- **Learned minutes** (2026-12-08, `boxscore.apply_model_minutes`): after `build_board`, the light
+  refresh swaps the re-spread minutes for the props model's `med_min` (minutes if he plays) x P(plays)
+  and moves each player's stats with them (team score kept). 37 live games 2026-12-01..07, 773 players
+  who played: MAE 4.68 -> 4.35 min (deep bench bias +4.1 -> +0.3, rotation bench -2.2 -> -0.4,
+  starters 3.9 both). No rescale to 240 (it cost starters a minute). Fit with the other live models.
 - **Lineups** (`nba/lineups.py`): ESPN's per-game competitor roster becomes the ACTIVE list
   ~30-60 min before tip (entries get didNotPlay/starter flags) and flags the five starters at tip;
   before that the team depth chart's rank-1 healthy players are the projected five. `slate.availability`

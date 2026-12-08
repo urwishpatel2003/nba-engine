@@ -38,7 +38,7 @@ PRIOR_MIN = 60        # minutes of league-rate prior
 MIN_ALPHA = 0.30      # EWMA on minutes
 ROT_GAMES = 10        # rotation = played for the team in its previous ROT_GAMES games
 ROT_MIN = 10.0        # with expected minutes >= this
-MODEL = PROC / "props_model_v3.pkl"            # live models, fit on Railway by the full refresh
+MODEL = PROC / "props_model_v3m.pkl"            # live models, fit on Railway by the full refresh
 WF = PROC / "props_v3_wf.parquet"               # walk-forward predictions 2023-24 on (lines backtest)
 CAL = PROC / "props_v3_cal.json"                # spread + calibration of P(over), fit 2019-20..2022-23
 LIVE_DAYS = 550                                 # history a live frame reads (features are recent-weighted)
@@ -387,6 +387,7 @@ def fit_live(log=print):
     q = usable(frame(p, g, l))
     q = q[(q.season >= TRAIN_FROM) & q[STATS].notna().all(axis=1)]
     models = {f"{kind}_{s}": _fit(q, s, kind) for s in STATS for kind in ("med", "mu")}
+    models["med_min"] = _fit(q[q["min"].notna()], "min", "med")   # minutes if he plays (the box uses it)
     with open(MODEL, "wb") as f:
         pickle.dump({"models": models, "features": FEATURES, "through": str(q.date.max())}, f)
     log(f"props v2 models fit on {len(q)} player-games through {q.date.max()} in {time.time() - t:.0f}s")
