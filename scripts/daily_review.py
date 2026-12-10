@@ -181,7 +181,8 @@ def main():
     for day in sorted({r["date"] for r in grows if r["date"] >= since_box}):
         try:
             ids += [(g["game_id"], day) for g in get(f"/api/slate?date={day}").get("games", [])
-                    if g.get("status") == "STATUS_FINAL"]
+                    # the day's last saved board is often built mid-game; final_box decides below
+                    if g.get("status") not in (None, "STATUS_SCHEDULED", "STATUS_POSTPONED")]
         except Exception as e:
             print(f"warn: slate {day}: {e}", file=sys.stderr)
     for gid, day in ids:
