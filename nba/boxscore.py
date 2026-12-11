@@ -165,9 +165,17 @@ def apply_model_minutes(board: dict, preds: dict) -> int:
     4.68 -> 4.35 min; the re-spread had deep bench 4.1 min low and rotation bench 2.2 high, the
     model +0.3 / -0.4 (starters unchanged, 3.9). No rescale to 240: minutes-if-he-plays x P(plays)
     sums to ~248 because deep bench who rarely play keep P = 1, and forcing 240 cost the starters
-    a minute (MAE 4.35 -> 4.49). Each player's stats move with his minutes; scoring is then
+    a minute (MAE 4.35 -> 4.49). Non-starters are also scaled by P(gets in | dressed) from
+    nba/appearance.py (2026-12-11: deep bench sat ~1 game in 6 and was projected +2.7 min high). Each player's stats move with his minutes; scoring is then
     rescaled so the team still scores the board's number. Started (locked) games are left alone."""
     n = 0
+    try:                                       # P(gets in | dressed) for non-starters (nba/appearance.py)
+        from nba import appearance
+        app_m, app_P = appearance.load(), None
+        if app_m is not None:
+            app_P = appearance._frame()
+    except Exception:
+        app_m = None
     for g in board.get("games", []):
         box = g.get("box") or {}
         if g.get("locked") or "home" not in box:
@@ -175,12 +183,21 @@ def apply_model_minutes(board: dict, preds: dict) -> int:
         for side in ("home", "away"):
             t = box[side]
             ps = t.get("players", [])
+            p_in = {}
+            if app_m is not None:
+                try:
+                    p_in = appearance.live_probs(g[side], board["date"], [p.get("player_id") for p in ps
+                                                  if not p.get("starter")], app_m, app_P)
+                except Exception:
+                    p_in = {}
             pts0 = sum(float(p.get("pts", 0) or 0) for p in ps)
             for p in ps:
                 pv = preds.get((str(g["game_id"]), str(p.get("player_id"))))
                 if not pv or "med_min" not in pv:
                     continue
-                new = min(float(pv["med_min"]), 42.0) * float(p.get("p_play", 1.0) or 0.0)
+                pin = 1.0 if p.get("starter") else p_in.get(str(p.get("player_id")), 1.0)
+                p["p_in"] = round(pin, 3)
+                new = min(float(pv["med_min"]), 42.0) * float(p.get("p_play", 1.0) or 0.0) * pin
                 old = float(p.get("min", 0) or 0)
                 k = new / old if old > 0 else 0.0
                 for s in STATS:

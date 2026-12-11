@@ -240,6 +240,9 @@ def _props_boot():
         if not props_model.MODEL.exists():
             with pipeline._LOCK:
                 props_model.fit_live(log=pipeline.log)
+        from nba import appearance
+        if not appearance.PATH.exists():
+            appearance.fit(log=pipeline.log)
         props_lines.run()
     except Exception as e:
         pipeline.log(f"props boot failed: {e}")

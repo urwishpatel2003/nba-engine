@@ -243,6 +243,12 @@ and 22:00 ET.
   and moves each player's stats with them (team score kept). 37 live games 2026-12-01..07, 773 players
   who played: MAE 4.68 -> 4.35 min (deep bench bias +4.1 -> +0.3, rotation bench -2.2 -> -0.4,
   starters 3.9 both). No rescale to 240 (it cost starters a minute). Fit with the other live models.
+- **Bench appearance** (2026-12-11, `nba/appearance.py`): first full slate on learned minutes (12-10, 13
+  games): starters MAE 4.13 (bias +0.2), bench 20+ 3.95 (was 5.34), 10-20 5.11 (5.46), deep bench 5.07 with
+  +2.7 min bias: healthy deep bench at P = 1 sat ~1 game in 6. Non-starters' box minutes are now x P(gets in |
+  dressed), a small GBM on share of the team's last 10 games played, games since he last played and his
+  minutes when he played. Fit to 2022-23, tested 2024-25 on: Brier .168 -> .102; minutes MAE < 10 min 5.22
+  -> 4.31, 10-20 7.40 -> 6.83, 20+ flat. Box only (props stay conditional on playing).
 - **Lineups** (`nba/lineups.py`): ESPN's per-game competitor roster becomes the ACTIVE list
   ~30-60 min before tip (entries get didNotPlay/starter flags) and flags the five starters at tip;
   before that the team depth chart's rank-1 healthy players are the projected five. `slate.availability`
