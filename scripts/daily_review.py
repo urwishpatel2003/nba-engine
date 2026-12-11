@@ -139,7 +139,7 @@ def main():
         "yesterday": {"games": len(yrows), "ats": tally(yrows, "ats_win"), "ou": tally(yrows, "ou_win"),
                       "props_best": (pday or {}).get("best"), "props_all": (pday or {}).get("all"),
                       "props_by_stat": (pday or {}).get("by_stat")},
-        "rolling": {k: rec.get(k) for k in ("n", "ats_all", "ou_all", "top_ats", "top_ou", "best_ats",
+        "rolling": {k: rec.get(k) for k in ("n", "ats_all", "ou_all", "ou_plays", "top_ats", "top_ou", "best_ats",
                                             "best_ou", "clv_ats", "clv_ou", "margin_mae", "market_mae")},
         "props_rolling": {k: prec.get(k) for k in ("all", "best", "over", "under", "by_stat", "by_edge")},
     }
@@ -269,7 +269,7 @@ def main():
     if y["props_by_stat"]:
         L.append("Props by stat: " + ", ".join(f"{k} {rec_line(v)}" for k, v in sorted(y["props_by_stat"].items())))
     L.append("")
-    L.append(f"**Since launch ({ro.get('n')} games):** ATS {rec_line(ro.get('ats_all'))}, O/U {rec_line(ro.get('ou_all'))}, "
+    L.append(f"**Since launch ({ro.get('n')} games):** ATS {rec_line(ro.get('ats_all'))}, O/U plays (edge >= 2) {rec_line(ro.get('ou_plays'))}, every lean {rec_line(ro.get('ou_all'))}, "
              f"Top Picks ATS {rec_line(ro.get('top_ats'))}, O/U {rec_line(ro.get('top_ou'))}; margin MAE {ro.get('margin_mae')} "
              f"vs market {ro.get('market_mae')}")
     pr = R["props_rolling"]

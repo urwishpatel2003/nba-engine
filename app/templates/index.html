@@ -109,7 +109,7 @@ function gameCard(g,b){
     <div class="gc-row"><span>Market${g.n_books?` · ${g.n_books} books`:''}</span><b>${mkt}</b></div>
     ${g.edge!=null?`<div class="gc-edge"><span>ATS lean · edge</span><b>${g.pick_side} ${sg(g.pick_line)} · ${sg(g.edge)}</b></div>`:''}
     <div class="gc-row"><span>Total · model / market</span><b>${f1(g.pred_total)} / ${f1(g.total_line)}</b></div>
-    ${g.t_edge!=null&&g.pick_total?`<div class="gc-edge"><span>O/U lean · edge</span><b>${g.pick_total} ${f1(g.total_line)} · ${sg(g.t_edge)}</b></div>`:''}
+    ${g.t_edge!=null&&g.pick_total?(Math.abs(g.t_edge)>=(b.min_edge_total_play||2)?`<div class="gc-edge"><span>O/U play · edge</span><b>${g.pick_total} ${f1(g.total_line)} · ${sg(g.t_edge)}</b></div>`:`<div class="gc-row muted"><span>O/U · no play</span><span>lean ${g.pick_total} ${sg(g.t_edge)} (under ${f1(b.min_edge_total_play||2)}: no edge)</span></div>`):''}
     ${oh.length||oa.length?`<div class="gc-row"><span>⚕ Out</span><b style="text-align:right">${[[g.away,oa],[g.home,oh]].filter(x=>x[1].length).map(x=>{const c=((g.absence||{})[x[0]===g.home?'home':'away']||{}).pts; return x[0]+(c!=null?` (−${Math.max(0,c).toFixed(1)})`:'')+': '+x[1].join(', ')}).join(' · ')}</b></div>`:''}
     <div class="gc-row"><span>Lineups</span><b>${g.away} ${lst(l.away)} · ${g.home} ${lst(l.home)}</b></div>
     ${fr}
@@ -327,7 +327,7 @@ async function record(){
   const bestT=(t,x,base)=>`<div class="card" style="text-align:center"><div class="note">${t}</div><div style="font-size:24px;font-weight:700" class="${x&&x.units>0?'good':x&&x.units<0?'bad':''}">${x&&x.units!=null?(x.units>0?'+':'')+x.units.toFixed(2)+'u':'—'}</div><div class="muted">${x&&x.n?`${x.w}-${x.l} · vs ${base&&base.units!=null?(base.units>0?'+':'')+base.units.toFixed(2)+'u':'—'} at −110`:'no data yet'}</div></div>`;
   const tile=(t,x)=>`<div class="card" style="text-align:center"><div class="note">${t}</div><div style="font-size:26px;font-weight:700">${w(x)}</div><div class="${x&&x.pct>=0.524?'good':'bad'}">${p(x)} <span class="muted">${u(x)}</span></div></div>`;
   let h=`<h2>Top Picks</h2><div class="grid">${tile('All Top Picks',r.top_all)}${tile('Top ATS',r.top_ats)}${tile('Top Totals',r.top_ou)}</div>
-  <h2>All games</h2><div class="grid">${tile('ATS, every game',r.ats_all)}${tile('O/U, every game',r.ou_all)}${tile('ATS, flagged (edge ≥ 4)',r.ats_flagged)}${tile('O/U, flagged (edge ≥ 3)',r.ou_flagged)}</div>
+  <h2>All games</h2><div class="grid">${tile('ATS, every game',r.ats_all)}${tile('O/U plays (edge ≥ 2)',r.ou_plays)}${tile('O/U, every lean (incl. no plays)',r.ou_all)}${tile('ATS, flagged (edge ≥ 4)',r.ats_flagged)}${tile('O/U, flagged (edge ≥ 3)',r.ou_flagged)}</div>
   <h2>Market check <span class="note">the early signal: does the line move toward our leans?</span></h2>
   <div class="grid">${clvT('CLV, every ATS lean',r.clv_ats)}${clvT('CLV, every total lean',r.clv_ou)}${clvT('CLV, Top ATS',r.clv_top_ats)}${clvT('CLV, Top Totals',r.clv_top_ou)}</div>
   <div class="grid">${bestT('ATS at best book price',r.best_ats,r.ats_all)}${bestT('Totals at best book price',r.best_ou,r.ou_all)}${bestT('Top ATS at best price',r.best_top_ats,r.top_ats)}${bestT('Top Totals at best price',r.best_top_ou,r.top_ou)}</div>
@@ -348,7 +348,7 @@ async function record(){
           <div class="rc-h"><span><img src="${logo(x.away)}" onerror="this.style.display='none'">${x.away} <b>${x.away_pts}</b></span><span class="muted">@</span><span><b>${x.home_pts}</b> ${x.home}<img src="${logo(x.home)}" onerror="this.style.display='none'"></span></div>
           ${top?`<div class="acc rc-top">${top}</div>`:''}
           <div class="gc-row"><span>ATS · ${x.pick_side||'—'} ${x.pick_line!=null?sg(x.pick_line):''} <span class="muted">edge ${sg(x.edge)}</span></span>${x.pick_side?res(x.ats_win):''}</div>
-          <div class="gc-row"><span>O/U · ${x.pick_total||'—'} ${f1(x.total_line)} <span class="muted">edge ${sg(x.t_edge)}</span></span>${x.pick_total?res(x.ou_win):''}</div>
+          <div class="gc-row"><span>O/U · ${x.pick_total||'—'} ${f1(x.total_line)} <span class="muted">edge ${sg(x.t_edge)}</span></span>${x.pick_total?(Math.abs(x.t_edge||0)>=2?res(x.ou_win):'<span class="muted">no play</span>'):''}</div>
           <div class="gc-row muted"><span>Model ${sg(x.pred_margin)} / ${f1(x.pred_total)}</span><span>${x.clv!=null?'CLV '+sg(x.clv):''}</span></div></div>`}).join('')}</div></details>`;
   });
   app.innerHTML=h+propsRecord(pr);
