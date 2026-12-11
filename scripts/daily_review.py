@@ -37,7 +37,7 @@ BASE = "https://nba-engine.up.railway.app"
 # Update in the same PR that changes the component.
 CHANGES = {
     "game_margin": "2026-12-01",      # spread engine (ridge + rapm + miss), live since launch
-    "game_total": "2026-12-02",       # market-anchored totals (nba/totals.py)
+    "game_total": "2026-12-11",       # market-anchored totals + recency blend (PR 14)
     "box_minutes": "2026-12-09",      # PR 10 learned minutes (merged 2026-12-08 18:06 ET)
     "box_stats": "2026-12-09",        # box per-minute stats move with the learned minutes
     "props_model": "2026-12-08",      # PR 9 presence-leak fix (props_v3_*)
