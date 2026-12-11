@@ -116,7 +116,7 @@ def grade() -> dict:
     over = x["pick_total"] == "OVER"
     t_best = np.where(over, x.total - num("best_t_point"), num("best_t_point") - x.total)
     x["best_t_win"] = pd.Series(np.where(np.isnan(t_best), None, np.where(t_best > 0, True, np.where(t_best < 0, False, None))), index=x.index, dtype=object)
-    from nba.slate import MIN_EDGE_SPREAD, MIN_EDGE_TOTAL, TOTALS_MODEL_FROM   # Top Picks need the flag-level edge
+    from nba.slate import MIN_EDGE_SPREAD, MIN_EDGE_TOTAL, MIN_EDGE_TOTAL_PLAY, TOTALS_MODEL_FROM   # Top Picks need the flag-level edge
     top_a = x[pd.to_numeric(x.ats_rank, errors="coerce").notna() & (x.edge.astype(float).abs() >= MIN_EDGE_SPREAD)]
     top_o = x[pd.to_numeric(x.ou_rank, errors="coerce").notna() & (x.t_edge.astype(float).abs() >= MIN_EDGE_TOTAL)
                & (x.date.astype(str) >= TOTALS_MODEL_FROM)]
@@ -149,7 +149,9 @@ def grade() -> dict:
                         "pct": round(float(tw.astype(bool).mean()), 4) if len(tw) else None,
                         "units": round(float(tw.astype(bool).sum() * (100 / 110) - (~tw.astype(bool)).sum()), 2)},
             "ats_all": rec(x, "ats_win"), "ats_flagged": rec(x[x.pick_flag.astype(bool)], "ats_win"),
-            "ou_all": rec(x, "ou_win"), "ou_flagged": rec(x[x.total_flag.astype(bool)], "ou_win"),
+            "ou_all": rec(x, "ou_win"),
+            # the totals record that counts: leans under MIN_EDGE_TOTAL_PLAY are "no play" (no edge in the walk-forward)
+            "ou_plays": rec(x[(x.t_edge.astype(float).abs() >= MIN_EDGE_TOTAL_PLAY) & (x.date.astype(str) >= TOTALS_MODEL_FROM)], "ou_win"), "ou_flagged": rec(x[x.total_flag.astype(bool)], "ou_win"),
             "margin_mae": round(float((x.pred_margin - x.margin).abs().mean()), 2),
             "market_mae": round(float((-x.spread_home - x.margin).abs().mean()), 2) if x.spread_home.notna().any() else None,
             "rows": x.sort_values("date", ascending=False).head(300)[

@@ -86,6 +86,14 @@ none kept. The current model re-checked on the held-out seasons with the `miss` 
 residual, home-minus-away FTA, possessions, built like `refs.py`): quintile cover/over rates flat,
 held-out corr <= 0.035. Not used.
 
+**Totals "no play" floor (2026-12-11)**: live O/U went 21-31 on every lean (12-01..12-10), but 44 of 52
+leans were under 2 pts, and the walk-forward says those are coin flips (|edge| < 2: 50.8%, n=7,880; >= 2:
+53.9%, n=2,007; >= 3: 56.6%). Live: leans < 2 went 14-24, edges >= 2 7-7. Leans under `MIN_EDGE_TOTAL_PLAY`
+(2) now show as "no play"; the record's `ou_plays` (edge >= 2, market-anchored totals only) is the totals
+record. Also tested: dropping the ridge intercept (the model leans ~+0.3 over because finals ran 0.36 above
+the close historically): tune MAE 14.4769 -> 14.4762, >= 2 54.0 -> 53.4%, held out >= 3 59.4 -> 61.6% —
+a wash on the tune seasons, so not shipped.
+
 **Spreads are NOT beaten with pregame information.** A residual GBM with the backtest's
 "who actually played" availability shows 54-60% ATS, but the same model with availability known
 before the game (who played in the team's previous game) is 49.9%, and `played > 0 min` also leaks

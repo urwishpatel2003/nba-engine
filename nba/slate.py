@@ -34,6 +34,9 @@ TOP_ATS = 3            # daily Top Picks: at most N spread edges >= MIN_EDGE_SPR
 TOP_OU = 3             # ... and N total edges >= MIN_EDGE_TOTAL (biggest |edge| first; needs a line)
 MIN_EDGE_SPREAD = 4.0
 TOTALS_MODEL_FROM = "2026-12-02"   # market-anchored totals start here; older total edges were engine-scale
+MIN_EDGE_TOTAL_PLAY = 2.0   # below this a total lean is "no play": walk-forward |edge| < 2 hit 50.8% (n=7,880),
+                            # under the 52.4% break-even; >= 2 hit 53.9% (n=2,007). Live 12-01..12-10: leans < 2
+                            # went 14-24, edges >= 2 7-7. Top Picks still need MIN_EDGE_TOTAL.
 MIN_EDGE_TOTAL = 3.0    # Uvi's choice 2026-12-02 on the market-anchored total: 3+ edges 58% O/U held out
 RETURN_MIN = 8.0       # a returning player must have been a real rotation piece (exp. minutes)
 LIVE_OK = (None, "STATUS_SCHEDULED", "STATUS_POSTPONED")   # statuses that are still priced live
@@ -267,6 +270,7 @@ def build_board(day, L, eng, sched: list[dict], inj: pd.DataFrame, odds: dict, b
             te = pt - tl
             row.update({"t_edge": round(te, 1), "pick_total": "OVER" if te > 0 else "UNDER",
                         "total_flag": abs(te) >= MIN_EDGE_TOTAL,
+                        "total_play": abs(te) >= MIN_EDGE_TOTAL_PLAY,
                         "t_edge_hist": _hit_rate((backtest or {}).get("ou"), te),
                         "t_band_hit": round(band_hit((backtest or {}).get("ou"), te), 3)})
         games.append(row)
@@ -274,7 +278,8 @@ def build_board(day, L, eng, sched: list[dict], inj: pd.DataFrame, odds: dict, b
     games.sort(key=lambda r: (r.get("tip_utc") or "", r["home"]))
     return {"date": day, "games": games, "built_at": pd.Timestamp.now(tz="UTC").isoformat(),
             "odds_fetched_at": odds.get("fetched_at"), "odds_remaining": odds.get("remaining"),
-            "min_edge_spread": MIN_EDGE_SPREAD, "min_edge_total": MIN_EDGE_TOTAL}
+            "min_edge_spread": MIN_EDGE_SPREAD, "min_edge_total": MIN_EDGE_TOTAL,
+            "min_edge_total_play": MIN_EDGE_TOTAL_PLAY}
 
 
 PICK_PRIOR_N = 200     # band hit rates shrink to 50% with this many pseudo-games (a 30-game band barely moves)
