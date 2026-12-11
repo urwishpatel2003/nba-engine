@@ -88,11 +88,21 @@ held-out corr <= 0.035. Not used.
 
 **Totals "no play" floor (2026-12-11)**: live O/U went 21-31 on every lean (12-01..12-10), but 44 of 52
 leans were under 2 pts, and the walk-forward says those are coin flips (|edge| < 2: 50.8%, n=7,880; >= 2:
-53.9%, n=2,007; >= 3: 56.6%). Live: leans < 2 went 14-24, edges >= 2 7-7. Leans under `MIN_EDGE_TOTAL_PLAY`
+53.9%, n=2,007; >= 3: 56.6%). Live (market-anchored totals, 12-02..12-10): edges >= 2 went 5-6. Leans under `MIN_EDGE_TOTAL_PLAY`
 (2) now show as "no play"; the record's `ou_plays` (edge >= 2, market-anchored totals only) is the totals
 record. Also tested: dropping the ridge intercept (the model leans ~+0.3 over because finals ran 0.36 above
 the close historically): tune MAE 14.4769 -> 14.4762, >= 2 54.0 -> 53.4%, held out >= 3 59.4 -> 61.6% —
 a wash on the tune seasons, so not shipped.
+
+**Recency blend (2026-12-11)**: `TotalsModel` averages the all-history ridge with one whose game weights
+halve every `HALF_LIFE_DAYS` (730), so the miss model follows the current scoring era faster. Monthly
+walk-forward: 2018-19..2023-24 MAE 14.477 -> 14.478 (O/U >= 2 54.0 -> 53.1%); 2024-25 + 2025-26 MAE
+14.297 -> 14.300, >= 2 53.6 -> 54.3% (n 539 -> 407), >= 3 58.3 -> 59.4% (n 180 -> 96); 2026-27 to Nov
+MAE 14.220 -> 14.184 vs market 14.186. Fewer edges clear 2 and 3. Also tried (not shipped): recency-only
+fits (half-life 365 / 730), alpha 1000 / 10000, league drift (last-300-game and season-to-date total minus
+line), the engine's own total minus the line, a shallow GBM on the residual: none better on both the
+tune and recent seasons. The line already prices the 3-point era; MAE differences between all of these
+are within +-0.03 (paired SE ~0.01-0.02).
 
 **Spreads are NOT beaten with pregame information.** A residual GBM with the backtest's
 "who actually played" availability shows 54-60% ATS, but the same model with availability known

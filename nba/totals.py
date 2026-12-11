@@ -23,6 +23,13 @@ from sklearn.linear_model import Ridge
 from nba.refs import REF_FEATURES
 
 ALPHA = 3000.0
+# Recency (2026-12-11, Uvi: "the league is getting more 3-point heavy, past seasons aren't the future"):
+# the board's adjustment is the average of the all-history fit and a fit whose game weights halve every
+# HALF_LIFE_DAYS. Monthly walk-forward: 2018-19..2023-24 MAE 14.477 -> 14.478 (flat); 2024-25 + 2025-26
+# O/U at edge >= 2 53.6 -> 54.2%, >= 3 58.3 -> 59.4%; 2026-27 to Nov MAE 14.220 -> 14.183 (market
+# 14.186). A recency-only fit was better this season but worse on 2025-26 (edge >= 3 47%, n=34), so the
+# blend. The line itself already prices the scoring era; this only lets the miss model follow it faster.
+HALF_LIFE_DAYS = 730.0
 BASE = ["pace", "lg_ortg", "neutral"]
 DROP = ("home_pts", "away_pts")
 
@@ -50,11 +57,17 @@ class TotalsModel:
         self.cols = feature_cols(F)
         X = self._raw(F)
         self.mu, self.sd = X.mean(), X.std().replace(0, 1).fillna(1)
-        self.m = Ridge(alpha=self.alpha).fit((X.fillna(self.mu) - self.mu) / self.sd, F.total - F.total_line)
+        Z, y = (X.fillna(self.mu) - self.mu) / self.sd, F.total - F.total_line
+        self.m = Ridge(alpha=self.alpha).fit(Z, y)
+        age = (pd.to_datetime(F["date"]).max() - pd.to_datetime(F["date"])).dt.days.to_numpy()
+        self.m_recent = Ridge(alpha=self.alpha).fit(Z, y, sample_weight=0.5 ** (age / HALF_LIFE_DAYS))
         return self
 
     def predict(self, F: pd.DataFrame) -> np.ndarray:
         """Adjusted total (market + modeled miss); NaN where there is no line."""
         X = self._raw(F).fillna(self.mu)
-        adj = self.m.predict((X - self.mu) / self.sd)
+        Z = (X - self.mu) / self.sd
+        adj = self.m.predict(Z)
+        if getattr(self, "m_recent", None) is not None:          # older pickles have one fit
+            adj = (adj + self.m_recent.predict(Z)) / 2
         return np.where(F["total_line"].notna(), F["total_line"].astype(float) + adj, np.nan)
