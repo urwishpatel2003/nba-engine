@@ -203,7 +203,7 @@ def main():
             if not act:
                 continue
             for p in proj:
-                pp = p.get("p_play", 1.0)
+                pp = p.get("p_play", 1.0) * p.get("p_in", 1.0)   # P(gets in) from nba/appearance.py (12-11)
                 a_ = act.get(p["name"])
                 played = bool(a_ and (a_.get("min") or 0) > 0)
                 pplay.append({"date": day, "p": pp, "played": played})
