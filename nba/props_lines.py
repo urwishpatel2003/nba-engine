@@ -236,6 +236,43 @@ def report(x: pd.DataFrame) -> dict:
     y = ((x.side == "OVER") == (x.win == 1)).astype(float).values      # 1 = went over
     w = _fit_logistic(np.c_[_logit(x.p_over_book.values), _logit(x.p_over.values)], y)
     out["blend"] = {"intercept": round(float(w[0]), 3), "book": round(float(w[1]), 3), "model": round(float(w[2]), 3)}
+    out["blend_oos"] = blend_oos(x, mid)
+    return out
+
+
+BLEND_FLOORS = (0.0, 0.01, 0.02, 0.03, 0.04, 0.05)
+
+
+def blend_oos(x: pd.DataFrame, mid) -> dict:
+    """Is a book+model blend a better price than the model alone? (2026-12-14: live, the model's P for
+    its side averaged 56% and hit 49.6% on 1,477 lines; the book said 50%.) Fit
+    logit P(over) = a + b*logit(book) + c*logit(model) on the OLDER half only, then on the NEWER half
+    take the blended lean and grade it by stat x side x blended-edge floor (median closing price)."""
+    from nba.props_backtest import _fit_logistic, _logit
+    old, new = x[x.date < mid], x[x.date >= mid].copy()
+    if len(old) < 500 or len(new) < 500:
+        return {}
+    yo = ((old.side == "OVER") == (old.win == 1)).astype(float).values
+    w = _fit_logistic(np.c_[_logit(old.p_over_book.values), _logit(old.p_over.values)], yo)
+    z = w[0] + w[1] * _logit(new.p_over_book.values) + w[2] * _logit(new.p_over.values)
+    pb = 1 / (1 + np.exp(-z))
+    eo = pb - new.p_over_book.values
+    new["bside"] = np.where(eo >= 0, "OVER", "UNDER")
+    new["bedge"] = np.abs(eo)
+    went_over = np.where(new.side == "OVER", new.win == 1, new.win == 0)
+    diff_win = np.where(new.bside == "OVER", went_over, ~went_over)
+    pr = np.where(new.bside == "OVER", new.med_over, new.med_under)
+    new["win"] = diff_win.astype(float)
+    new["units"] = np.where(diff_win, _units(pr), -1.0)
+    new["be"] = 1 / (1 + _units(pr))
+    new["price"] = pr
+    yn = went_over.astype(float)
+    brier = lambda p: round(float(np.mean((p - yn) ** 2)), 4)
+    out = {"fit_on_older": {"intercept": round(float(w[0]), 3), "book": round(float(w[1]), 3), "model": round(float(w[2]), 3)},
+           "brier_newer": {"book": brier(new.p_over_book.values), "model": brier(new.p_over.values), "blend": brier(pb)},
+           "bands": {}}
+    for (s, side), d in new.groupby(["stat", "bside"]):
+        out["bands"][f"{s}|{side}"] = [{"floor": f, **_rec(d[d.bedge >= f])} for f in BLEND_FLOORS]
     return out
 
 
