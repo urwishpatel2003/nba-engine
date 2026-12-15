@@ -125,6 +125,18 @@ def props_lines_report():
     return app.response_class(f.read_text(), mimetype="application/json")
 
 
+@app.get("/api/props/lines/rows")
+def props_lines_rows():
+    """The stored historical prop lines themselves (props_lines_hist.parquet on the volume) as CSV, so
+    the real-lines tests can be re-run offline: game, player, stat, consensus line, vig-free book
+    P(over), median prices, books. Only market data; projections are rebuilt from the repo."""
+    from nba.props_lines import HIST
+    if not HIST.exists():
+        return jsonify({"n": 0}), 404
+    import pandas as pd
+    return app.response_class(pd.read_parquet(HIST).to_csv(index=False), mimetype="text/csv")
+
+
 @app.get("/api/props/record")
 def props_record():
     from nba import props as props_mod
