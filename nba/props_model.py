@@ -387,7 +387,15 @@ def fit_live(log=print):
     q = usable(frame(p, g, l))
     q = q[(q.season >= TRAIN_FROM) & q[STATS].notna().all(axis=1)]
     models = {f"{kind}_{s}": _fit(q, s, kind) for s in STATS for kind in ("med", "mu")}
-    models["med_min"] = _fit(q[q["min"].notna()], "min", "med")   # minutes if he plays (the box uses it)
+    # minutes if he plays, for the box: an AVERAGE (squared loss), not a median. Starter minutes skew low
+    # (blowouts), so the median sat ~0.7 min above the average; live 12-11..16 starters ran +1.0 min high
+    # (n=374). Walk-forward fit on earlier seasons: starters bias 2025-26 +0.73 -> +0.29, 2026-27 +0.42 ->
+    # +0.07, MAE 4.173 -> 4.158 / 3.987 -> 3.983; bench MAE 4.568 -> 4.592 / 4.508 -> 4.499. (Key kept as
+    # med_min for the box code.)
+    from sklearn.ensemble import HistGradientBoostingRegressor
+    kw = {k: v for k, v in HGB.items() if k not in ("loss", "quantile")}
+    pm = q[q["min"].notna()]
+    models["med_min"] = HistGradientBoostingRegressor(loss="squared_error", **kw).fit(pm[FEATURES], pm["min"])
     with open(MODEL, "wb") as f:
         pickle.dump({"models": models, "features": FEATURES, "through": str(q.date.max())}, f)
     log(f"props v2 models fit on {len(q)} player-games through {q.date.max()} in {time.time() - t:.0f}s")
