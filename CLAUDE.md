@@ -249,6 +249,9 @@ and 22:00 ET.
   dressed), a small GBM on share of the team's last 10 games played, games since he last played and his
   minutes when he played. Fit to 2022-23, tested 2024-25 on: Brier .168 -> .102; minutes MAE < 10 min 5.22
   -> 4.31, 10-20 7.40 -> 6.83, 20+ flat. Box only (props stay conditional on playing).
+- **Average, not median, minutes** (2026-12-17): live 12-11..16 starters ran +1.0 min high (n=374, t=3.6).
+  Starter minutes skew low (blowouts), so a median model sits above the average. `med_min` is now a
+  squared-loss fit: walk-forward starters bias 2025-26 +0.73 -> +0.29, 2026-27 +0.42 -> +0.07, MAE no worse.
 - **Lineups** (`nba/lineups.py`): ESPN's per-game competitor roster becomes the ACTIVE list
   ~30-60 min before tip (entries get didNotPlay/starter flags) and flags the five starters at tip;
   before that the team depth chart's rank-1 healthy players are the projected five. `slate.availability`
