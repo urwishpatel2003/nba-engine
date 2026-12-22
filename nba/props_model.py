@@ -38,7 +38,8 @@ PRIOR_MIN = 60        # minutes of league-rate prior
 MIN_ALPHA = 0.30      # EWMA on minutes
 ROT_GAMES = 10        # rotation = played for the team in its previous ROT_GAMES games
 ROT_MIN = 10.0        # with expected minutes >= this
-MODEL = PROC / "props_model_v3m.pkl"            # live models, fit on Railway by the full refresh
+MODEL = PROC / "props_model_v3d.pkl"            # live models, fit on Railway by the full refresh (renamed
+#   2026-12-22 so boot refits the dressed-present minutes model at once)
 WF = PROC / "props_v3_wf.parquet"               # walk-forward predictions 2023-24 on (lines backtest)
 CAL = PROC / "props_v3_cal.json"                # spread + calibration of P(over), fit 2019-20..2022-23
 LIVE_DAYS = 550                                 # history a live frame reads (features are recent-weighted)
@@ -95,7 +96,8 @@ def _team_context(tg: pd.DataFrame) -> pd.DataFrame:
 
 
 # ──── the frame ──────────────────────────────────────────────────────
-def frame(players: pd.DataFrame, games: pd.DataFrame, lines: pd.DataFrame | None = None) -> pd.DataFrame:
+def frame(players: pd.DataFrame, games: pd.DataFrame, lines: pd.DataFrame | None = None,
+          dressed_present: bool = False) -> pd.DataFrame:
     """players: box rows (played or DNP) plus optional target rows (stats NaN, `played` = 1).
     games: games.parquet rows (+ any target games with NaN team boxes). Returns one row per
     player-game that played (or is a target), with features and the target stats."""
@@ -108,6 +110,18 @@ def frame(players: pd.DataFrame, games: pd.DataFrame, lines: pd.DataFrame | None
         p["played"] = ((p.dnp == 0) & (p["min"] > 0)).astype(int)
     p = p.merge(ctx[["game_id", "team", "tgame"]], on=["game_id", "team"], how="left")
     p = p.sort_values(["player_id", "date", "game_id"]).reset_index(drop=True)
+    # dressed_present (the box minutes model only): a box DNP row of a player who played the team's
+    # previous game counts as PRESENT, as live does (every dressed player is a target row). By default
+    # history counts him missing, which tells the model a rotation player sat (known only after tip);
+    # live that never happens, so live minutes ran ~0.9 low (2026-12-22, see fit_live).
+    dressed: dict = {}
+    if dressed_present:
+        pp = p[p.played == 1]
+        pl_set = set(zip(pp.team, pp.player_id, pp.tgame))
+        d = p[(p.played == 0) & p.tgame.notna()]
+        for t, pid, tgm in zip(d.team, d.player_id, d.tgame):
+            if (t, pid, tgm - 1) in pl_set:
+                dressed.setdefault((t, tgm), set()).add(pid)
 
     # league per-minute rates by season (prior season, as in props_backtest)
     pl = p[p.played == 1]
@@ -169,7 +183,7 @@ def frame(players: pd.DataFrame, games: pd.DataFrame, lines: pd.DataFrame | None
     cols = ["exp_min", "usg", "rate_pts", "rate_ast", "rate_reb", "rate_fg3a", "st_rate"]
     for (team, tgame), grp in q.groupby(["team", "tgame"], sort=True):
         roster = recent.setdefault(team, {})
-        here = set(grp.player_id)
+        here = set(grp.player_id) | dressed.get((team, tgame), set())
         cand = {pid: v for pid, v in roster.items() if tgame - v[0] <= ROT_GAMES and v[1] >= ROT_MIN}
         miss = [v for pid, v in cand.items() if pid not in here]
         pres = [v for pid, v in cand.items() if pid in here]
@@ -394,6 +408,13 @@ def fit_live(log=print):
     # med_min for the box code.)
     from sklearn.ensemble import HistGradientBoostingRegressor
     kw = {k: v for k, v in HGB.items() if k not in ("loss", "quantile")}
+    # Trained on a frame where a dressed DNP counts as present (as live), not missing: live boxes 12-18..21
+    # ran -1.1 min (n=796). Replayed live-style on every November 2026 game (4,723 players who played,
+    # model fit through 2025-26): bias -0.72 -> -0.07, MAE 4.368 -> 4.278. The stat models keep the
+    # default frame: on the 17,575 real prop lines the same change moved pts MAE 4.900 -> 4.916, threes
+    # 1.073 -> 1.080 and the daily gate lost ast / reb unders.
+    q = usable(frame(p, g, l, dressed_present=True))
+    q = q[(q.season >= TRAIN_FROM) & q[STATS].notna().all(axis=1)]
     pm = q[q["min"].notna()]
     models["med_min"] = HistGradientBoostingRegressor(loss="squared_error", **kw).fit(pm[FEATURES], pm["min"])
     with open(MODEL, "wb") as f:
