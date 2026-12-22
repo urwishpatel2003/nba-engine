@@ -252,6 +252,14 @@ and 22:00 ET.
 - **Average, not median, minutes** (2026-12-17): live 12-11..16 starters ran +1.0 min high (n=374, t=3.6).
   Starter minutes skew low (blowouts), so a median model sits above the average. `med_min` is now a
   squared-loss fit: walk-forward starters bias 2025-26 +0.73 -> +0.29, 2026-27 +0.42 -> +0.07, MAE no worse.
+- **Dressed DNPs count as present for minutes** (2026-12-22): live boxes 12-18..21 ran -1.1 min (n=796), while
+  the minutes model is unbiased on history. Cause: in history a dressed rotation player who got a DNP counted as
+  MISSING (the frame keeps played rows only), live every dressed player is present, so live `pres_min` ran higher
+  and minutes lower. `med_min` now trains on `frame(..., dressed_present=True)` (a box DNP row of a player who
+  played the team's previous game = present). Live-style replay of every November 2026 game (4,723 players who
+  played): bias -0.72 -> -0.07, MAE 4.368 -> 4.278. NOT applied to the stat models: on the 17,575 real prop lines
+  it moved pts MAE 4.900 -> 4.916, threes 1.073 -> 1.080 and the gate dropped the ast / reb unders.
+  Live model file renamed `props_model_v3d.pkl` so boot refits it.
 - **Lineups** (`nba/lineups.py`): ESPN's per-game competitor roster becomes the ACTIVE list
   ~30-60 min before tip (entries get didNotPlay/starter flags) and flags the five starters at tip;
   before that the team depth chart's rank-1 healthy players are the projected five. `slate.availability`

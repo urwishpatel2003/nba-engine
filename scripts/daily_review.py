@@ -38,8 +38,8 @@ BASE = "https://nba-engine.up.railway.app"
 CHANGES = {
     "game_margin": "2026-12-01",      # spread engine (ridge + rapm + miss), live since launch
     "game_total": "2026-12-11",       # market-anchored totals + recency blend (PR 14)
-    "box_minutes": "2026-12-18",      # PR 15 P(gets in) for the bench (after PR 10 learned minutes, 12-09)
-    "box_stats": "2026-12-18",        # box per-minute stats move with the learned minutes
+    "box_minutes": "2026-12-22",      # dressed DNPs present for med_min (PR 19 average minutes 12-18, PR 15 P(gets in))
+    "box_stats": "2026-12-22",        # box per-minute stats move with the learned minutes
     "props_model": "2026-12-08",      # PR 9 presence-leak fix (props_v3_*)
     "props_best": "2026-12-08",       # best rule as of PR 7/8/9
 }
