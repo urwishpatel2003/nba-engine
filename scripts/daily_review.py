@@ -41,7 +41,7 @@ CHANGES = {
     "box_minutes": "2026-12-22",      # dressed DNPs present for med_min (PR 19 average minutes 12-18, PR 15 P(gets in))
     "box_stats": "2026-12-23",        # box pts/reb/ast/threes = props model means (PR 21)
     "props_model": "2026-12-08",      # PR 9 presence-leak fix (props_v3_*)
-    "props_best": "2026-12-08",       # best rule as of PR 7/8/9
+    "props_best": "2026-12-23",       # best = expected value at the best price (was edge floors)
 }
 
 T_MIN = 3.0
@@ -253,8 +253,8 @@ def main():
             F.append(finding(f"Prop calibration {st} {side}: hit - model P", "calib", "calib", c, "c",
                              "negative = model overconfident on this side"))
     best = [r for r in allp if r.get("is_best") and r["date"] >= CHANGES["props_best"]]
-    out["props_best_since_change"] = tally(best, "win") | {
-        "units_at_price": round(sum(r.get("units") or 0 for r in best if r.get("win") is not None), 2)}
+    out["props_best_since_change"] = tally([dict(r, bet_win=r.get("bet_win", r.get("win"))) for r in best], "bet_win") | {
+        "units_at_price": round(sum(r.get("units") or 0 for r in best), 2)}
 
     out["findings"] = F
     json.dump(out, open(a.json, "w"), indent=1, default=str)

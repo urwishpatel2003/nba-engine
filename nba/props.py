@@ -11,10 +11,11 @@ Model   the board's projected box score (nba/boxscore.py, one game one number) g
         negative binomial with that variance (they are small counts).
 Book    per player-market: the consensus line (median across books), the vig-free over
         probability from books on that line, and the best over / under price anywhere.
-Edge    model P(side) - book's vig-free P(side). The "best props" are the biggest edges above
-        MIN_EDGE. No historical prop lines exist to backtest against (the Odds API history is a
-        paid add-on), so every lined market is written to the props ledger before tip and graded
-        on the box score: the live record is the test.
+Edge    model P(side) - book's vig-free P(side): how far the model disagrees with the book.
+Best    chosen on expected value, not on edge: P(win) is a blend of the book and the model (the
+        weights that fit real closing lines, ~0.87 book + 0.20 model), moved to the best line on
+        offer, against the best price on offer. See MIN_EV. Every lined market is written to the
+        props ledger before tip and graded on the box score.
 """
 from __future__ import annotations
 
@@ -34,6 +35,19 @@ from nba.teams import NAME_TO_ABBR
 
 BASE = "https://api.the-odds-api.com/v4/sports/basketball_nba"
 MARKETS = {"player_points": "pts", "player_rebounds": "reb", "player_assists": "ast", "player_threes": "fg3m"}
+# Best props = expected value at the best number on offer (2026-12-23). The edge rule before it bet the
+# biggest disagreements with the book, went 204-172 for -14.8 units (376 picks, -3.9%), and ignored the
+# price it was laying. The blend is fit on the 17,575 real closing lines of 2023-10..2026-11 and was then
+# run on the live ledger it had never seen (12-01..12-22, 6,141 props, best price inside BEST_PRICE):
+#   EV >= .02 +4.7% (n=1,471)   >= .04 +7.6% (n=725, SE 3.6)   >= .05 +8.3% (n=500)
+#   EV >= .04, top 5 a game (what is flagged): 465 picks, 248-217, +2.2% (SE 4.5)
+# Better than the old rule's -3.9% on the same nights, not yet proof of profit. At the MEDIAN closing
+# price the same rule does NOT win on the old lines (top 5 at >= .04: -4.4%, SE 5.5), so what it earns
+# is the better number: a pick is only worth taking at the price shown.
+MIN_EV = 0.04
+BLEND = (-0.058, 0.872, 0.200)   # intercept, logit(book), logit(model): used until the volume has a report
+RULE_SINCE = "2026-12-23"        # first slate picked by this rule (its own record line)
+MAX_LINE_AGE_MIN = 60    # a best prop needs a price pulled within the hour (was up to 4 h old)
 MIN_EDGE = 0.10          # calibrated probability points over the vig-free book price (was raw, see below)
 MIN_PPLAY = 0.95         # best props only for players sure to play
 MIN_BOOKS = 3            # and only on a line at least three books agree on
@@ -56,26 +70,33 @@ _FALLBACK_SD = {"pts": (3.14, 0.27), "reb": (1.76, 0.25), "ast": (1.30, 0.35), "
 
 
 # ──── fetch ──────────────────────────────────────────────────────────
-def fetch(api_key: str | None = None, log=print) -> dict:
+def fetch(api_key: str | None = None, log=print, only: set | None = None) -> dict:
+    """Pull prop lines. `only` = {"HOME|AWAY", ...}: just those games, merged into the cache (the
+    pre-tip pull, 4 credits a game)."""
     key = api_key or ODDS_API_KEY
     if not key:
         return {"error": "ODDS_API_KEY not set", "events": {}}
     evs = requests.get(f"{BASE}/events", params={"apiKey": key}, timeout=25).json()
     now = pd.Timestamp.now(tz="UTC")
     out = {"fetched_at": time.time(), "events": {}, "remaining": None}
+    if only is not None:
+        old = cached()
+        out.update(fetched_at=old.get("fetched_at") or 0, events=dict(old.get("events") or {}),
+                   remaining=old.get("remaining"))
     for ev in evs:
         t = pd.Timestamp(ev["commence_time"])
         if not (now - pd.Timedelta(minutes=5) <= t <= now + pd.Timedelta(hours=30)):
             continue                                  # today's and tomorrow's games, not started
         H, A = NAME_TO_ABBR.get(ev["home_team"]), NAME_TO_ABBR.get(ev["away_team"])
-        if not H or not A:
+        if not H or not A or (only is not None and f"{H}|{A}" not in only):
             continue
         try:
             r = requests.get(f"{BASE}/events/{ev['id']}/odds", timeout=25, params={
                 "apiKey": key, "regions": "us", "markets": ",".join(MARKETS), "oddsFormat": "american"})
             r.raise_for_status()
             out["remaining"] = r.headers.get("x-requests-remaining")
-            out["events"][f"{H}|{A}"] = {"commence_time": ev["commence_time"], "markets": parse(r.json())}
+            out["events"][f"{H}|{A}"] = {"commence_time": ev["commence_time"], "fetched_at": time.time(),
+                                            "markets": parse(r.json())}
         except Exception as e:
             log(f"props {A}@{H} failed: {e}")
     CACHE.write_text(json.dumps(out))
@@ -185,6 +206,44 @@ def p_over(mean: float, line: float, stat: str, sdp: dict, cal: dict | None = No
     return float(1 / (1 + np.exp(-z)))
 
 
+def blend_coef() -> tuple:
+    """(intercept, book, model) logit weights, refit on the real closing lines by the daily refresh."""
+    try:
+        b = json.loads(GATE.read_text())["blend"]
+        return float(b["intercept"]), float(b["book"]), float(b["model"])
+    except Exception:
+        return BLEND
+
+
+def move_line(p: float, line: float, new_line: float, stat: str, ak: tuple) -> float:
+    """P(over new_line) given P(over line) = p: find the mean that gives p, then read the new line."""
+    if new_line == line:
+        return p
+    lo, hi = 0.05, 80.0
+    for _ in range(40):
+        mid = (lo + hi) / 2
+        if raw_p_over(mid, line, stat, ak) < p:
+            lo = mid
+        else:
+            hi = mid
+    return float(raw_p_over((lo + hi) / 2, new_line, stat, ak))
+
+
+def bet_value(p_model: float, p_book: float, line: float, side: str, best: dict, stat: str,
+              ak: tuple, coef: tuple = BLEND) -> tuple[float, float]:
+    """(P(win), expected value per unit) of `side` at the best offer {line, price}. P is the
+    book + model blend at the consensus line, moved to the offer's line. Offers sit on half points
+    nearly always; a whole-number push is counted as a loss, which only understates the value."""
+    lg = lambda q: float(np.log(min(max(q, 0.02), 0.98) / (1 - min(max(q, 0.02), 0.98))))
+    p = 1 / (1 + np.exp(-(coef[0] + coef[1] * lg(p_book) + coef[2] * lg(p_model))))
+    p = move_line(p, line, float(best["line"]), stat, ak)
+    if side == "UNDER":
+        p = 1 - p
+        if float(best["line"]).is_integer():          # P(under) must not include landing on the number
+            p = 1 - move_line(1 - p, float(best["line"]), float(best["line"]) - 1, stat, ak)
+    return float(p), float(p / _ip(best["price"]) - 1)
+
+
 def _norm_name(s: str) -> str:
     s = unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode().lower()
     s = re.sub(r"[^a-z ]", "", s)
@@ -209,20 +268,12 @@ def in_price(price) -> bool:
     return BEST_PRICE[0] <= price <= BEST_PRICE[1]
 
 
-def qualifies(stat: str, side: str, edge: float, p_play: float, n_books: int, gate=None, model: str = "v2") -> bool:
-    """A best prop: calibrated edge >= MIN_EDGE, the player sure to play (P >= MIN_PPLAY: an
-    uncertain player's teammates' minutes are uncertain too), a real consensus (>= MIN_BOOKS), and,
-    once the historical-lines backtest exists, an edge band that beat break-even there."""
-    if edge < MIN_EDGE or (p_play or 0) < MIN_PPLAY or (n_books or 0) < MIN_BOOKS:
-        return False
-    if gate is None:
-        return True
-    if model != "v2":                   # the gate was earned by the v2 projection on real lines
-        return False
-    k = f"{stat}|{side}"
-    if k not in gate or k not in BEST_FLOORS:   # must still pass the daily re-grade AND be a tested floor
-        return False
-    return edge >= max(gate[k], BEST_FLOORS[k])
+def qualifies(ev: float, price, p_play: float, n_books: int, line_age_min: float, model: str = "v2") -> bool:
+    """A best prop: expected value >= MIN_EV at an offer priced inside BEST_PRICE and pulled within
+    MAX_LINE_AGE_MIN, the player sure to play (P >= MIN_PPLAY: an uncertain player's teammates'
+    minutes are uncertain too), and a real consensus (>= MIN_BOOKS) behind the book's probability."""
+    return bool(model == "v2" and ev >= MIN_EV and in_price(price) and (p_play or 0) >= MIN_PPLAY
+                and (n_books or 0) >= MIN_BOOKS and line_age_min <= MAX_LINE_AGE_MIN)
 
 
 def price_board(board: dict, props: dict, v2_preds: dict | None = None) -> list:
@@ -230,7 +281,7 @@ def price_board(board: dict, props: dict, v2_preds: dict | None = None) -> list:
     Means are CONDITIONAL on playing (the books void a DNP): the projected box carries a
     Questionable player at P(plays) x minutes, which priced a .6 player at 60% of his line and
     made his UNDER look like a lock."""
-    sdp, cal, gate = _sd_params(), _cal(), _gate()
+    sdp, cal, coef = _sd_params(), _cal(), blend_coef()
     v2, cal2 = {}, None
     try:                                   # v2: learned, lineup-aware projection (nba/props_model.py)
         from nba import props_model
@@ -244,6 +295,7 @@ def price_board(board: dict, props: dict, v2_preds: dict | None = None) -> list:
         box = g.get("box") or {}
         if not ev or "home" not in box:
             continue
+        age = (time.time() - (ev.get("fetched_at") or props.get("fetched_at") or 0)) / 60
         proj = {}
         for side in ("home", "away"):
             for p in box[side].get("players", []):
@@ -269,6 +321,9 @@ def price_board(board: dict, props: dict, v2_preds: dict | None = None) -> list:
             e_over, e_under = po - mk["p_over_book"], (1 - po) - (1 - mk["p_over_book"])
             side = "OVER" if e_over >= e_under else "UNDER"
             edge = max(e_over, e_under)
+            best, ver = mk["best_over"] if side == "OVER" else mk["best_under"], "v2" if (pv and cal2) else "v1"
+            ak = (cal2[mk["stat"]]["sd_a"], cal2[mk["stat"]]["sd_k"]) if cal2 else sdp[mk["stat"]]
+            p_bet, value = bet_value(po, mk["p_over_book"], mk["line"], side, best, mk["stat"], ak, coef)
             lu = (g.get("lineups") or {}).get("home" if team == g["home"] else "away") or {}
             out.append({"game_id": g["game_id"], "date": board["date"], "tip_utc": g.get("tip_utc"),
                         "status": g.get("status"), "player_id": p.get("player_id"), "player": p["name"],
@@ -277,17 +332,17 @@ def price_board(board: dict, props: dict, v2_preds: dict | None = None) -> list:
                         "proj_min": round(mins * f, 1), "p_play": pp,
                         "p_over": round(po, 4), "p_over_book": round(mk["p_over_book"], 4),
                         "side": side, "edge": round(edge, 4),
-                        # the test priced lines 10 min before tip with the real lineups: best props
-                        # wait for the team's active list
-                        "is_best": bool(lu.get("posted")) and qualifies(mk["stat"], side, edge, pp, mk["n_books"],
-                                                                        gate, "v2" if (pv and cal2) else "v1")
-                                   and in_price(mk.get("med_over" if side == "OVER" else "med_under"))
-                                   and in_price((mk["best_over"] if side == "OVER" else mk["best_under"])["price"]),
-                        "best": mk["best_over"] if side == "OVER" else mk["best_under"],
-                        "n_books": mk["n_books"], "model": "v2" if (pv and cal2) else "v1"})
-    out.sort(key=lambda r: -r["edge"])
+                        "p_bet": round(p_bet, 4), "ev": round(value, 4), "line_age_min": round(age),
+                        # the blend was fit on lines 10 min before tip with the real lineups: best
+                        # props wait for the team's active list
+                        # A whole-number consensus is books split across it or a push line: its book
+                        # probability is not P(over), so its value is not real (Ejiofor 4.0, 12-23).
+                        "is_best": bool(lu.get("posted")) and not float(mk["line"]).is_integer()
+                                   and qualifies(value, best["price"], pp, mk["n_books"], age, ver),
+                        "best": best, "n_books": mk["n_books"], "model": ver})
+    out.sort(key=lambda r: -r["ev"])
     n = {}
-    for r in out:                       # cap: the MAX_PER_GAME biggest qualifying edges of each game
+    for r in out:                       # cap: the MAX_PER_GAME best qualifying values of each game
         if r["is_best"]:
             n[r["game_id"]] = n.get(r["game_id"], 0) + 1
             r["is_best"] = n[r["game_id"]] <= MAX_PER_GAME
@@ -298,9 +353,10 @@ def save(day: str, rows: list, fetched_at=None):
     d = PROC / "props"
     d.mkdir(exist_ok=True)
     (d / f"{day}.json").write_text(json.dumps({"date": day, "fetched_at": fetched_at, "min_edge": MIN_EDGE,
-                                               "rule": {"min_edge": MIN_EDGE, "min_p_play": MIN_PPLAY,
-                                                        "min_books": MIN_BOOKS, "gate": _gate(),
-                                                        "floors": BEST_FLOORS, "max_per_game": MAX_PER_GAME,
+                                               "rule": {"min_ev": MIN_EV, "min_p_play": MIN_PPLAY,
+                                                        "min_books": MIN_BOOKS, "blend": blend_coef(),
+                                                        "since": RULE_SINCE, "max_per_game": MAX_PER_GAME,
+                                                        "max_line_age_min": MAX_LINE_AGE_MIN,
                                                         "price": list(BEST_PRICE)},
                                                "props": rows}, default=str))
 
@@ -322,6 +378,7 @@ def record(rows: list) -> int:
         b = r.get("best") or {}
         new.append({"key": key, **{k: r[k] for k in ("game_id", "date", "player_id", "player", "team", "opp", "stat",
                                                     "line", "proj", "p_over", "p_over_book", "side", "edge")},
+                    "p_bet": r.get("p_bet"), "ev": r.get("ev"), "line_age_min": r.get("line_age_min"),
                     "best_line": b.get("line"), "best_price": b.get("price"), "best_book": b.get("book"),
                     "is_best": bool(r.get("is_best", r["edge"] >= MIN_EDGE)),
                     "frozen": r.get("status") not in (None, "STATUS_SCHEDULED", "STATUS_POSTPONED")})
@@ -369,6 +426,9 @@ def _graded() -> tuple[pd.DataFrame, pd.DataFrame]:
     bd = np.where(x["side"] == "OVER", x["actual"] - bl, bl - x["actual"])
     pr = pd.to_numeric(x["best_price"], errors="coerce").fillna(-110)
     win_u = np.where(pr > 0, pr / 100, 100 / pr.abs())
+    # `win` is the lean against the consensus line (model calibration); `bet_win` is the bet the units
+    # describe, at the best line on offer. The record counts bets.
+    x["bet_win"] = pd.Series(np.where(bd > 0, True, np.where(bd < 0, False, None)), index=x.index, dtype=object)
     x["units"] = np.where(bd > 0, win_u, np.where(bd < 0, -1.0, 0.0))
     x["is_best"] = x["is_best"].fillna(False).astype(bool)
     return x, void
@@ -377,17 +437,18 @@ def _graded() -> tuple[pd.DataFrame, pd.DataFrame]:
 def _rec(d: pd.DataFrame) -> dict:
     if not len(d):
         return {"n": 0, "w": 0, "l": 0, "p": 0, "pct": None, "units": 0.0}
-    w = d["win"].dropna().astype(bool)
-    return {"n": int(len(w)), "w": int(w.sum()), "l": int((~w).sum()), "p": int(d["win"].isna().sum()),
+    w = d["bet_win"].dropna().astype(bool)
+    return {"n": int(len(w)), "w": int(w.sum()), "l": int((~w).sum()), "p": int(d["bet_win"].isna().sum()),
             "pct": round(float(w.mean()), 4) if len(w) else None,
             "units": round(float(d["units"].sum()), 2)}
 
 
 ROW_COLS = ["date", "game_id", "player", "team", "opp", "stat", "side", "line", "proj", "p_over", "p_over_book",
-            "edge", "best_line", "best_price", "best_book", "is_best", "actual", "win", "units"]
+            "edge", "best_line", "best_price", "best_book", "is_best", "actual", "win", "bet_win", "units", "p_bet", "ev"]
 
 
 def _rows(d: pd.DataFrame) -> list:
+    d = d.reindex(columns=ROW_COLS)                  # ledgers from before 2026-12-23 have no p_bet / ev
     return d[ROW_COLS].astype(object).where(lambda v: v.notna(), None).to_dict("records")
 
 
@@ -403,7 +464,8 @@ def grade() -> dict:
                      "over": _rec(d[d["side"] == "OVER"]), "under": _rec(d[d["side"] == "UNDER"]),
                      "by_stat": {s: _rec(g) for s, g in d.groupby("stat")}, "void": int(len(v)),
                      "games": int(d["game_id"].nunique())})
-    return {"n": int(len(x)), "best": _rec(best), "all": _rec(x), "void": int(len(void)),
+    return {"n": int(len(x)), "best": _rec(best), "best_rule": {"since": RULE_SINCE, **_rec(best[best["date"].astype(str) >= RULE_SINCE])},
+            "all": _rec(x), "void": int(len(void)),
             "over": _rec(x[x["side"] == "OVER"]), "under": _rec(x[x["side"] == "UNDER"]),
             "by_stat": {s: {"best": _rec(d[d["is_best"]]), "all": _rec(d)} for s, d in x.groupby("stat")},
             "by_edge": [{"min": lo, "max": hi, **_rec(x[(x["edge"] >= lo) & (x["edge"] < hi)])}

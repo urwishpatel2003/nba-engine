@@ -226,6 +226,23 @@ replaying the week's 1,345 live lines: pts MAE 4.84 -> 4.70, bias on 20-25 pt pr
 The real-lines unders result above came from the leaky model; the re-graded gate decides best props.
 Rule: any history feature built from who played in THAT game is a leak unless the live frame builds
 it the same way from tonight's known list.
+**Best props = value at the best price (2026-12-23, `props.bet_value` / `qualifies`)**: the edge-floor rule went
+204-172 for -14.8 u (376 picks, -3.9%), because an "edge" is a disagreement with a book that is usually right
+(live log loss: book .6864, model .6944) and the rule ignored the price it laid. Now P(win) = the book + model blend
+fit on the real closing lines (logit: -0.058 + 0.872 book + 0.200 model, refit daily), moved to the best line on
+offer (`move_line`), and best = expected value >= `MIN_EV` (.04) at the best price, that price inside
+`BEST_PRICE`, lineups posted, P(plays) >= .95, >= 3 books, top 5 a game. Fit on 2023-10..2026-11 lines, tested on
+the live ledger 12-01..12-22 it never saw (price window only): EV >= .02 +4.7% (n=1,471), >= .04 +7.6% (n=725, SE
+3.6), >= .04 top 5 a game on half-point lines (the live rule) +2.2% (n=465, SE 4.5). Caveats: at the MEDIAN closing price the rule does not win on the
+old lines (`ev_rule` in `/api/props/lines`: >= .04 -4.4%, SE 5.5), so the gain is line shopping plus the model, and
+the floor was chosen with the live numbers in view. Judge it on `best_rule` in `/api/props/record` (picks since
+`RULE_SINCE`). Also tested on the historical lines, no better than the two-term blend: per-stat weights, season
+average vs line, starter, minutes, hold, a small GBM. `BEST_FLOORS` / the gate are kept only for the old rule's replay.
+**Fresh prices**: picks wait for lineups (~60 min pre-tip) but lines were pulled every 4 h, so picks could be flagged
+at prices long gone. `pipeline._props_pretip` re-pulls a game's lines inside `PROPS_PRETIP_MIN` (40) of tip (4 credits a
+game, once or twice), and a best prop needs a price under `MAX_LINE_AGE_MIN` (60) old.
+**Record = the bet**: W-L is graded at the best line (`bet_win`), like the units; it used the consensus line before
+(182-189 for the same picks). `win` stays on the consensus line for calibration checks.
 Cost: ~4 credits per game per live pull; `PROPS_REFRESH_MIN` (default 240, 0 = off) between 10:00
 and 22:00 ET.
 
