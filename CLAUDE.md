@@ -260,6 +260,16 @@ and 22:00 ET.
   played): bias -0.72 -> -0.07, MAE 4.368 -> 4.278. NOT applied to the stat models: on the 17,575 real prop lines
   it moved pts MAE 4.900 -> 4.916, threes 1.073 -> 1.080 and the gate dropped the ast / reb unders.
   Live model file renamed `props_model_v3d.pkl` so boot refits it.
+- **Box = props numbers** (2026-12-23): Uvi saw the box and the props disagree (Maxey: box 1.9 threes, prop model
+  2.3 vs line 2.5); on 655 lined props the box sat on the other side of the line 41% of the time. The box's
+  pts / reb / ast / threes are now the props model's `mu_<stat>` x P(plays) x P(gets in) (shot attempts and
+  off/def rebounds move with them), and the team-score rescale is skipped. The props model is the more accurate
+  number: 17,575 real lines MAE pts 4.90 vs old box 4.99, reb 1.97 vs 2.03, ast 1.48 vs 1.51, threes 1.07 vs
+  1.12; live 12-11..22 (3,831 graded props) 4.87/1.95/1.52/1.07 vs 4.91/1.97/1.54/1.09. The box team points can
+  now sit a few points under the board's team score (the props model runs ~0.4 pts low per player live).
+  Also tested: picking only props where the old box agreed with the side. Hit rate rose (live 53.2 vs 47.7%;
+  real lines 53.3 vs 49.3%) but real-lines ROI did not (agree -3.9%, disagree -3.0%: agreeing sides are the
+  more juiced ones), so best props are unchanged.
 - **Lineups** (`nba/lineups.py`): ESPN's per-game competitor roster becomes the ACTIVE list
   ~30-60 min before tip (entries get didNotPlay/starter flags) and flags the five starters at tip;
   before that the team depth chart's rank-1 healthy players are the projected five. `slate.availability`

@@ -191,6 +191,7 @@ def apply_model_minutes(board: dict, preds: dict) -> int:
                 except Exception:
                     p_in = {}
             pts0 = sum(float(p.get("pts", 0) or 0) for p in ps)
+            props_means = False
             for p in ps:
                 pv = preds.get((str(g["game_id"]), str(p.get("player_id"))))
                 if not pv or "med_min" not in pv:
@@ -203,9 +204,28 @@ def apply_model_minutes(board: dict, preds: dict) -> int:
                 for s in STATS:
                     p[s] = round(float(p.get(s, 0) or 0) * k, 2)
                 p["min"] = round(new, 2)
+                # the four prop stats come straight from the props model's mean (the same number the
+                # props page prices), times P(plays) x P(gets in), so the box never contradicts a prop.
+                # 2026-12-23: Maxey's box said 1.9 threes, the prop model 2.3; on 655 lined props the box
+                # sat on the other side of the line 41% of the time. The props model is the closer one:
+                # 17,575 real lines MAE pts 4.90 vs box 4.99, reb 1.97 vs 2.03, ast 1.48 vs 1.51, threes
+                # 1.07 vs 1.12; live 12-11..22 (3,831 graded props) better on all four too.
+                e = float(p.get("p_play", 1.0) or 0.0) * pin
+                for s, rel in (("pts", ("fgm", "fga", "ftm", "fta")), ("reb", ("oreb", "dreb")),
+                               ("ast", ()), ("fg3m", ("fg3a",))):
+                    mu = pv.get(f"mu_{s}")
+                    if mu is None:
+                        continue
+                    cur, tgt = float(p.get(s, 0) or 0), float(mu) * e
+                    for r_ in rel:
+                        if cur > 0:
+                            p[r_] = round(float(p.get(r_, 0) or 0) * tgt / cur, 2)
+                    p[s] = round(tgt, 2)
+                    props_means = True
                 n += 1
             pts1 = sum(float(p.get("pts", 0) or 0) for p in ps)
-            if pts1 > 0 and pts0 > 0:
+            # team-score rescale only for the old box (the props means are not forced to the board score)
+            if pts1 > 0 and pts0 > 0 and not props_means:
                 for p in ps:
                     for s in SCORING:
                         p[s] = round(float(p.get(s, 0) or 0) * pts0 / pts1, 2)
