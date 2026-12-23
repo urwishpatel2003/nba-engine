@@ -224,10 +224,13 @@ def apply_model_minutes(board: dict, preds: dict) -> int:
                     props_means = True
                 n += 1
             pts1 = sum(float(p.get("pts", 0) or 0) for p in ps)
-            # team-score rescale only for the old box (the props means are not forced to the board score)
-            if pts1 > 0 and pts0 > 0 and not props_means:
+            # points still add up to the board's team score: the props means alone summed 8-15 pts under it
+            # (2026-12-23: box minutes sum ~230 and the props model runs ~0.4 pt low per player), which made
+            # the box contradict the game score instead. Threes / rebounds / assists stay exactly the props
+            # numbers; points (and FGM / FTM) are scaled like the old box.
+            if pts1 > 0 and pts0 > 0:
                 for p in ps:
-                    for s in SCORING:
+                    for s in (SCORING - {"fg3m"} if props_means else SCORING):
                         p[s] = round(float(p.get(s, 0) or 0) * pts0 / pts1, 2)
             tot = {s: round(sum(float(p.get(s, 0) or 0) for p in ps), 3) for s in STATS + ["min"]}
             tot["fg_pct"] = tot["fgm"] / tot["fga"] if tot["fga"] else None
