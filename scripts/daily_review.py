@@ -256,6 +256,15 @@ def main():
     out["props_best_since_change"] = tally([dict(r, bet_win=r.get("bet_win", r.get("win"))) for r in best], "bet_win") | {
         "units_at_price": round(sum(r.get("units") or 0 for r in best), 2)}
 
+    # the best-prop rule changed 2026-12-23 (value at the best price, PR 22): its own record, and the
+    # old edge-floor rule's picks kept apart so the two are never mixed in one line
+    br = prec.get("best_rule") or {}
+    since_rule = br.get("since") or "2026-12-23"
+    allb = prec.get("best") or {}                 # every best prop since launch (graded at the bet line)
+    old_r = {k: (allb.get(k) or 0) - (br.get(k) or 0) for k in ("w", "l", "units")}
+    old_r = dict(old_r, n=old_r["w"] + old_r["l"], units=round(old_r["units"], 2))
+    out["props_rule"] = {"since": since_rule, "new": br, "old": old_r}
+
     out["findings"] = F
     json.dump(out, open(a.json, "w"), indent=1, default=str)
 
@@ -275,6 +284,9 @@ def main():
     pr = R["props_rolling"]
     L.append(f"Props: best {rec_line(pr.get('best'))}, all {rec_line(pr.get('all'))}, overs {rec_line(pr.get('over'))}, "
              f"unders {rec_line(pr.get('under'))}; best since last change {rec_line(out['props_best_since_change'])}")
+    PRu = out["props_rule"]
+    L.append(f"**Best props, new value rule (since {PRu['since']}): {rec_line(PRu['new'])}**; "
+             f"old edge-floor rule (before {PRu['since']}): {rec_line(PRu['old'])}")
     bs = pr.get("by_stat") or {}
     L.append("Props by stat (best / all): " + ", ".join(f"{k} {rec_line(v.get('best'))} / {rec_line(v.get('all'))}" for k, v in sorted(bs.items())))
     L.append("")
