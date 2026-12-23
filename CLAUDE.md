@@ -282,8 +282,10 @@ and 22:00 ET.
   pts / reb / ast / threes are now the props model's `mu_<stat>` x P(plays) x P(gets in) (shot attempts and
   off/def rebounds move with them), and the team-score rescale is skipped. The props model is the more accurate
   number: 17,575 real lines MAE pts 4.90 vs old box 4.99, reb 1.97 vs 2.03, ast 1.48 vs 1.51, threes 1.07 vs
-  1.12; live 12-11..22 (3,831 graded props) 4.87/1.95/1.52/1.07 vs 4.91/1.97/1.54/1.09. The box team points can
-  now sit a few points under the board's team score (the props model runs ~0.4 pts low per player live).
+  1.12; live 12-11..22 (3,831 graded props) 4.87/1.95/1.52/1.07 vs 4.91/1.97/1.54/1.09. Points are then still
+  scaled so the team adds up to the board's team score: unscaled, the box summed 8-15 pts under it (box minutes
+  ~230, props model ~0.4 pt low per player). So threes / rebounds / assists match the props exactly; box points
+  sit a few % above the points prop projection.
   Also tested: picking only props where the old box agreed with the side. Hit rate rose (live 53.2 vs 47.7%;
   real lines 53.3 vs 49.3%) but real-lines ROI did not (agree -3.9%, disagree -3.0%: agreeing sides are the
   more juiced ones), so best props are unchanged.
