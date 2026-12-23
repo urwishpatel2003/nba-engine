@@ -128,6 +128,42 @@ def full_refresh(fetch=True):
     summary()
 
 
+PROPS_PRETIP_MIN = 40       # re-pull a game's prop lines once it is this close to tip ...
+PROPS_PRETIP_AGE = 25       # ... and its prices are older than this
+
+
+def _props_pretip(scheds: dict, pr: dict) -> dict:
+    """Best props appear when lineups post, but the regular pull can be 4 hours old by then, so picks
+    were priced at numbers no longer on offer. Re-pull just the games about to tip (4 credits a game,
+    once or twice each), never below 300 credits so the main odds keep flowing."""
+    import os
+    left = pr.get("remaining")
+    if int(os.environ.get("PROPS_REFRESH_MIN", "240")) <= 0 or (left is not None and float(left) < 300):
+        return pr
+    now, due = pd.Timestamp.now(tz="UTC"), set()
+    for g in (g for v in scheds.values() for g in v):
+        if g.get("status") != "STATUS_SCHEDULED" or not g.get("tip_utc"):
+            continue
+        t = pd.Timestamp(g["tip_utc"])
+        t = t.tz_localize("UTC") if t.tzinfo is None else t
+        k = f"{g['home']}|{g['away']}"
+        ev = (pr.get("events") or {}).get(k) or {}
+        age = (time.time() - (ev.get("fetched_at") or pr.get("fetched_at") or 0)) / 60
+        if 0 < (t - now).total_seconds() / 60 <= PROPS_PRETIP_MIN and age > PROPS_PRETIP_AGE:
+            due.add(k)
+    if not due:
+        return pr
+    try:
+        new = props_mod.fetch(log=log, only=due)
+        if new.get("error"):
+            return pr
+        log(f"props pre-tip: {', '.join(sorted(due))}, {new.get('remaining')} credits left")
+        return new
+    except Exception as e:
+        log(f"props pre-tip fetch failed: {e}")
+        return pr
+
+
 def _props_odds() -> dict:
     """Player-prop lines: pulled at most every PROPS_REFRESH_MIN (default 240) between 10:00 and
     22:00 ET (~4 credits per game per pull), else the cache. PROPS_REFRESH_MIN=0 turns props off."""
@@ -228,7 +264,7 @@ def light_refresh(days=None, fetch_odds=True):
             if d in days:
                 log(f"scoreboard {d.date()} failed ({e}); {'using the saved board schedule' if fb else 'no saved board'}")
     upcoming = [g for v in scheds.values() for g in v]
-    pr = _props_odds()
+    pr = _props_pretip(scheds, _props_odds())
     for d in days:
         if d not in scheds:
             continue

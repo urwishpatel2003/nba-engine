@@ -237,6 +237,7 @@ def report(x: pd.DataFrame) -> dict:
     w = _fit_logistic(np.c_[_logit(x.p_over_book.values), _logit(x.p_over.values)], y)
     out["blend"] = {"intercept": round(float(w[0]), 3), "book": round(float(w[1]), 3), "model": round(float(w[2]), 3)}
     out["blend_oos"] = blend_oos(x, mid)
+    out["ev_rule"] = ev_rule(x, mid)
     return out
 
 
@@ -276,8 +277,33 @@ def blend_oos(x: pd.DataFrame, mid) -> dict:
     return out
 
 
+def ev_rule(x: pd.DataFrame, mid) -> dict:
+    """The live best-prop rule (props.qualifies: blended P(win) x price) on the real lines, blend fit out
+    of fold (5 folds by game). Only the MEDIAN closing price is stored, so this is the rule WITHOUT the
+    better number it bets live: a floor for it, not its forecast."""
+    from nba.props import BEST_PRICE, MAX_PER_GAME, MIN_BOOKS
+    from nba.props_backtest import _fit_logistic, _logit
+    over = np.where(x.side == "OVER", x.win == 1, x.win == 0)
+    X = np.c_[_logit(x.p_over_book.values), _logit(x.p_over.values)]
+    fold = x.game_id.astype("category").cat.codes.values % 5
+    p = np.empty(len(x))
+    for k in range(5):
+        w = _fit_logistic(X[fold != k], over[fold != k].astype(float))
+        p[fold == k] = 1 / (1 + np.exp(-(w[0] + X[fold == k] @ w[1:])))
+    p = np.where(x.side == "OVER", p, 1 - p)
+    d = x.assign(ev=p * (1 + _units(x.price)) - 1)
+    pr = d.price.where(~d.price.between(-100, 100, inclusive="neither"), 100.0)
+    d = d[pr.between(*BEST_PRICE) & (d.n_books >= MIN_BOOKS)].sort_values("ev", ascending=False)
+    out = {}
+    for f in (0.0, 0.01, 0.02, 0.03, 0.04):
+        q = d[d.ev >= f]
+        q = q[q.groupby("game_id").cumcount() < MAX_PER_GAME]
+        out[str(f)] = {**_rec(q), "older": _rec(q[q.date < mid]), "newer": _rec(q[q.date >= mid])}
+    return out
+
+
 def best_rule(x: pd.DataFrame, mid=None) -> dict:
-    """The live best-prop rule replayed on the real lines: BEST_FLOORS (unders only), then the
+    """The edge rule used until 2026-12-23, replayed on the real lines: BEST_FLOORS (unders only), then the
     -150..+150 price window (median closing price of the side), then the biggest edges per game."""
     from nba.props import BEST_FLOORS, BEST_PRICE, MAX_PER_GAME
     mid = mid or x.date.sort_values().iloc[len(x) // 2]
